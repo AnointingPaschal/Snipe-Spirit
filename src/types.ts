@@ -1,7 +1,9 @@
 export type DecisionAction = 'ENTER' | 'SKIP';
 
 export interface DiscoveredPool {
-  source: 'meteora' | 'dexscreener';
+  source: 'meteora' | 'dexscreener' | 'alpha' | 'geckoterminal';
+  /** Chain/network tag — 'solana' for Solana pools, 'alpha' for Binance Alpha tokens */
+  chain?: string;
   /** DLMM pool address if known */
   poolAddress?: string;
   /** token mint addresses */
@@ -85,6 +87,12 @@ export interface Position {
   amountInLamports: string;
   estimatedOutAmount: string;
   status: 'OPEN' | 'CLOSED';
+  /** True once TP1 has fired (partial sell done); TP2 then closes the rest. */
+  tp1_done?: boolean;
+  /** 'solana' | 'alpha' — where this position came from. */
+  source?: string;
+  /** Binance Alpha symbol (e.g. ALPHA_118) for Alpha positions. */
+  alphaSymbol?: string;
   notes?: string;
 }
 
