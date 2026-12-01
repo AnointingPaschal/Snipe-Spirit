@@ -18,7 +18,13 @@ export async function validatePool(
   pool: DiscoveredPool,
   opts: ValidateOptions
 ): Promise<ValidatedPool | null> {
-  // Thresholds first (cheap)
+  // Thresholds first (cheap). Binance Alpha tokens don't publish
+  // DexScreener-style TVL/volume, so they skip these thresholds — they
+  // still need a live price to be tradable.
+  if (pool.source === 'alpha') {
+    if (pool.priceUsd === undefined || pool.priceUsd <= 0) return null;
+    return { ...pool, validated: true };
+  }
   const tvl = pool.tvlUsd ?? 0;
   const vol = pool.volume24hUsd ?? 0;
   if (tvl < opts.minTvlUsd) return null;
