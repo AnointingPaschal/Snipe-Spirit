@@ -17,6 +17,17 @@ export function loadKeypairFromEnv(secret: string): Keypair {
   return Keypair.fromSecretKey(bytes);
 }
 
+/**
+ * Dry-run signer: a throwaway keypair used ONLY for signing dry-run paths
+ * (which never hit the network). Never used for live sends — live mode
+ * requires a real SOLANA_PRIVATE_KEY (enforced in config.ts).
+ */
+export function loadKeypairOrGenerate(secret: string | undefined, dryRun: boolean): Keypair {
+  if (secret && secret.trim()) return loadKeypairFromEnv(secret);
+  if (!dryRun) throw new Error('SOLANA_PRIVATE_KEY is required for live trading');
+  return Keypair.generate();
+}
+
 export async function jupiterQuote(args: {
   inputMint: string;
   outputMint: string;
@@ -119,7 +130,12 @@ export async function executeSwap(args: {
 }
 
 /**
- * Sell a token back to SOL via Jupiter
+ * Sell a token back to SOL via Jupiter.
+ *
+ * @param pct - % of the token balance to sell (1-100, default 100 = sell all).
+ *   TP1 partial sells pass e.g. 50; stop-loss / TP2 pass 100.
+ * In dry-run mode no balance is read and no Jupiter call is made — the
+ * intent is logged and a DRY_RUN_SELL result is returned immediately.
  */
 export async function executeSell(args: {
   connection: Connection;
@@ -127,7 +143,24 @@ export async function executeSell(args: {
   tokenMint: string;
   slippageBps: number;
   dryRun: boolean;
+  /** % of the token balance to sell (1-100). Default 100. */
+  pct?: number;
+  /** Exact raw token amount to sell (overrides pct when given). */
+  amountLamports?: bigint;
 }): Promise<SwapResult> {
+  const pct = Math.min(100, Math.max(1, args.pct ?? 100));
+
+  // Dry-run: never touch the chain or Jupiter — just report the intent.
+  if (args.dryRun) {
+    return {
+      signature: `DRY_RUN_SELL_${pct}PCT`,
+      inputMint: args.tokenMint,
+      outputMint: SOL_MINT,
+      inAmountLamports: args.amountLamports ?? BigInt(0),
+      outAmount: BigInt(0)
+    };
+  }
+
   // First, get the token balance
   const tokenAccounts = await args.connection.getParsedTokenAccountsByOwner(
     args.signer.publicKey,
@@ -141,17 +174,9 @@ export async function executeSell(args: {
   const rawAmount = balance?.amount;
   if (!rawAmount || rawAmount === '0') throw new Error('Zero token balance');
 
-  const amountLamports = BigInt(rawAmount);
-
-  if (args.dryRun) {
-    return {
-      signature: 'DRY_RUN_SELL',
-      inputMint: args.tokenMint,
-      outputMint: SOL_MINT,
-      inAmountLamports: amountLamports,
-      outAmount: BigInt(0)
-    };
-  }
+  const fullAmount = BigInt(rawAmount);
+  const amountLamports = args.amountLamports ?? (pct >= 100 ? fullAmount : (fullAmount * BigInt(pct)) / 100n);
+  if (amountLamports <= 0n) throw new Error('Sell amount is zero');
 
   // Quote: token → SOL
   const quote = await jupiterQuote({
