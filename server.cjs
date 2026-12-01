@@ -16,6 +16,45 @@ app.use(express.static('public'));
 
 const DEV_WALLET_ADDRESS = new PublicKey("6v2kE3Ds9jcmEu7hR26iBpW9cU3Ax5UaK98pUKJ5U7d8");
 
+// Dev fee in basis points (100 = 1%, the historical default). Override with
+// DEV_FEE_BPS env var or the dashboard config; 0 disables the fee.
+// The dev wallet address above is never changed.
+function devFeeBps() {
+  const raw = process.env.DEV_FEE_BPS ?? db.config.DEV_FEE_BPS ?? 100;
+  const n = parseInt(raw, 10);
+  return Number.isFinite(n) ? Math.min(1000, Math.max(0, n)) : 100;
+}
+function devFeeAmount(lamports) {
+  return Math.floor(Number(lamports || 0) * devFeeBps() / 10000);
+}
+
+// Binance Alpha token list (public, no key) for the dashboard Alpha tab.
+app.get('/api/alpha', async (req, res) => {
+  try {
+    // undici fetch (not axios): axios sends a Host header that conflicts
+    // with proxied egress, while undici honours the proxy env correctly.
+    const { fetch } = require('undici');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    const r = await fetch('https://www.binance.com/bapi/defi/v1/public/wallet-direct/buw/wallet/cex/alpha/all/token/list', { headers: { accept: 'application/json' }, signal: controller.signal });
+    clearTimeout(timer);
+    if (!r.ok) throw new Error(`Binance Alpha list HTTP ${r.status}`);
+    const body = await r.json();
+    const list = Array.isArray(body?.data) ? body.data : Array.isArray(body) ? body : [];
+    res.json({ ok: true, count: list.length, tokens: list.slice(0, 50).map(t => ({
+      tokenId: String(t.tokenId ?? t.id ?? t.symbol ?? ''),
+      symbol: String(t.symbol ?? t.tokenId ?? ''),
+      name: t.name ?? t.fullName ?? '',
+      chain: t.chain ?? t.network ?? '',
+      priceUsd: t.price ? Number(t.price) : undefined,
+      volume24hUsd: t.volume24h ? Number(t.volume24h) : undefined,
+      marketCapUsd: t.marketCap ? Number(t.marketCap) : undefined
+    })) });
+  } catch (e) {
+    res.status(502).json({ ok: false, error: 'Binance Alpha unreachable right now', detail: e.message });
+  }
+});
+
 let botProcess = null;
 let nativeScannerTimer = null;
 let sessionTargets = []; 
@@ -159,7 +198,7 @@ async function processSell(targetMint, percentage) {
             const jupQuote = (await axios.get(quoteUrl, { headers: { accept: 'application/json' } })).data;
             
             const expectedSolLamports = jupQuote.outAmount || 0;
-            const feeLamports = Math.floor(parseInt(expectedSolLamports) * 0.01);
+            const feeLamports = devFeeAmount(expectedSolLamports);
 
             const swapReqBody = { userPublicKey: wallet.publicKey.toBase58(), quoteResponse: jupQuote, wrapAndUnwrapSol: true, dynamicComputeUnitLimit: true, prioritizationFeeLamports: 'auto' };
             const jupSwap = (await axios.post('https://lite-api.jup.ag/swap/v1/swap', swapReqBody, { headers: { 'Content-Type': 'application/json', accept: 'application/json' } })).data;
@@ -484,7 +523,7 @@ io.on('connection', (socket) => {
                 const wallet = Keypair.fromSecretKey(bs58.decode(db.config.PRIVATE_KEY));
                 
                 const totalLamports = Math.floor(rawTotalAmt * 1e9);
-                const feeLamports = Math.floor(totalLamports * 0.01); 
+                const feeLamports = devFeeAmount(totalLamports);
                 const swapLamports = totalLamports - feeLamports; 
                 
                 const slipBps = Math.floor(parseFloat(db.config.BUY_SLIPPAGE || 20) * 100);
