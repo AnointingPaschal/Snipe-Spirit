@@ -40,16 +40,19 @@ export function computeOrganicScore(args: {
 }
 
 export async function enrichPool(pool: ValidatedPool): Promise<EnrichedPool> {
-  // Fetch by base mint first; if empty, try quote mint.
-  const base = await fetchDexPairByMint(pool.tokenMintA);
-  const quote = base ? null : await fetchDexPairByMint(pool.tokenMintB);
+  // Alpha tokens have no DexScreener pair — skip the lookup entirely.
+  const isAlpha = pool.source === 'alpha';
+  const base = isAlpha ? null : await fetchDexPairByMint(pool.tokenMintA);
+  const quote = base || isAlpha ? null : await fetchDexPairByMint(pool.tokenMintB);
   const pair = base ?? quote;
 
-  const priceUsd = safeNum(pair?.priceUsd);
-  const liquidityUsd = pair?.liquidity?.usd;
-  const volume24hUsd = pair?.volume?.h24;
-  const marketCapUsd = pair?.marketCap ?? pair?.fdv;
-  const priceChange24hPct = pair?.priceChange?.h24;
+  // Fall back to the discovery source's own metrics when no pair is found
+  // (Alpha tokens, GeckoTerminal pools) — never enrich to all-zeros.
+  const priceUsd = safeNum(pair?.priceUsd) ?? pool.priceUsd;
+  const liquidityUsd = pair?.liquidity?.usd ?? pool.tvlUsd;
+  const volume24hUsd = pair?.volume?.h24 ?? pool.volume24hUsd;
+  const marketCapUsd = pair?.marketCap ?? pair?.fdv ?? pool.marketCapUsd;
+  const priceChange24hPct = pair?.priceChange?.h24 ?? pool.priceChange24hPct;
 
   const organicScore = computeOrganicScore({
     liquidityUsd,
