@@ -1,14 +1,19 @@
 import { fetch } from 'undici';
 import { logger } from './logger.js';
+import { discoverAlphaPools } from './alpha.js';
 import type { DiscoveredPool, DexScreenerPair } from './types.js';
 
 /**
  * Multi-source discovery for Solana memecoin gems:
- * 1. DexScreener Token Boosts — tokens paying for visibility (active projects)
- * 2. DexScreener Latest Profiles — newly listed tokens
- * 3. DexScreener Search — fallback trending search
- * 
- * Meteora API is currently dead, so we skip it.
+ * 1. DexScreener Token Boosts — tokens paying for visibility (best-effort:
+ *    the root /token-boosts/* endpoints are often Cloudflare-challenged)
+ * 2. DexScreener Latest Profiles — newly listed tokens (best-effort, same)
+ * 3. DexScreener Search — PRIMARY working source (/latest/dex/* endpoints)
+ * 4. GeckoTerminal new + trending pools — fallback when DexScreener is thin
+ * 5. Binance Alpha — second source alongside Solana (source='alpha')
+ *
+ * A source failing never crashes the loop: each is wrapped in try/catch
+ * and logs honestly. Meteora API is currently dead, so we skip it.
  */
 
 function toNumber(v: unknown): number | undefined {
@@ -91,6 +96,7 @@ async function fetchPairData(tokenAddresses: string[]): Promise<DiscoveredPool[]
       
       pools.push({
         source: 'dexscreener',
+        chain: 'solana',
         poolAddress: best.pairAddress,
         tokenMintA: best.baseToken.address,
         tokenMintB: best.quoteToken.address,
@@ -114,6 +120,59 @@ async function fetchPairData(tokenAddresses: string[]): Promise<DiscoveredPool[]
     }
   }
   
+  return pools;
+}
+
+/**
+ * GeckoTerminal fallback: new + trending Solana pools.
+ * Endpoint shape: data[].attributes { address, base_token_price_usd,
+ * market_cap_usd, pool_created_at, volume_usd: { h24 }, reserve_in_usd },
+ * relationships.base_token.data.id = "solana_<mint>".
+ */
+async function discoverFromGeckoTerminal(): Promise<DiscoveredPool[]> {
+  const pools: DiscoveredPool[] = [];
+  const urls = [
+    'https://api.geckoterminal.com/api/v2/networks/solana/new_pools?page=1',
+    'https://api.geckoterminal.com/api/v2/networks/solana/trending_pools'
+  ];
+  for (const url of urls) {
+    try {
+      const res = await fetch(url, { headers: { accept: 'application/json' } });
+      if (!res.ok) {
+        logger.warn({ url, status: res.status }, 'GeckoTerminal source failed');
+        continue;
+      }
+      const json: any = await res.json();
+      const rows: any[] = Array.isArray(json?.data) ? json.data : [];
+      for (const row of rows) {
+        const attrs = row?.attributes ?? {};
+        const baseId: string = row?.relationships?.base_token?.data?.id ?? '';
+        const quoteId: string = row?.relationships?.quote_token?.data?.id ?? '';
+        const mintA = baseId.replace(/^solana_/, '');
+        const mintB = quoteId.replace(/^solana_/, '');
+        if (!mintA || mintA === baseId) continue;
+        const createdAt = attrs.pool_created_at ? Date.parse(attrs.pool_created_at) : 0;
+        pools.push({
+          source: 'geckoterminal',
+          chain: 'solana',
+          poolAddress: attrs.address,
+          tokenMintA: mintA,
+          tokenMintB: mintB || 'So11111111111111111111111111111111111111112',
+          symbolA: attrs.name?.split('/')?.[0]?.trim(),
+          symbolB: attrs.name?.split('/')?.[1]?.trim(),
+          tvlUsd: typeof attrs.reserve_in_usd === 'string' ? Number(attrs.reserve_in_usd) : attrs.reserve_in_usd,
+          volume24hUsd: attrs.volume_usd?.h24 ? Number(attrs.volume_usd.h24) : undefined,
+          priceUsd: attrs.base_token_price_usd ? Number(attrs.base_token_price_usd) : undefined,
+          marketCapUsd: attrs.market_cap_usd ? Number(attrs.market_cap_usd) : undefined,
+          ageHours: createdAt ? (Date.now() - createdAt) / (1000 * 60 * 60) : undefined,
+          pairCreatedAt: createdAt || undefined
+        });
+      }
+    } catch (e) {
+      logger.warn({ err: e, url }, 'GeckoTerminal source failed');
+    }
+  }
+  logger.info({ count: pools.length }, 'GeckoTerminal pools found');
   return pools;
 }
 
@@ -142,6 +201,7 @@ async function discoverFromSearch(): Promise<DiscoveredPool[]> {
         
         pools.push({
           source: 'dexscreener',
+        chain: 'solana',
           poolAddress: p.pairAddress,
           tokenMintA: p.baseToken.address,
           tokenMintB: p.quoteToken.address,
@@ -201,11 +261,11 @@ export async function discoverPools(limit = 20): Promise<DiscoveredPool[]> {
   }
   
   logger.info({ unique: uniqueMints.length }, 'Unique tokens to evaluate');
-  
+
   // Fetch actual pair data
   let pools = await fetchPairData(uniqueMints.slice(0, limit));
-  
-  // If we got too few, use search fallback
+
+  // If we got too few, use search fallback (primary working /latest/dex/* source)
   if (pools.length < 5) {
     logger.info('Low pool count; adding search fallback');
     const searchPools = await discoverFromSearch();
@@ -216,7 +276,30 @@ export async function discoverPools(limit = 20): Promise<DiscoveredPool[]> {
       }
     }
   }
-  
+
+  // Still thin? GeckoTerminal new + trending pools.
+  if (pools.length < 5) {
+    logger.info('Low pool count; adding GeckoTerminal fallback');
+    const geckoPools = await discoverFromGeckoTerminal();
+    for (const p of geckoPools) {
+      if (!seenMints.has(p.tokenMintA)) {
+        seenMints.add(p.tokenMintA);
+        pools.push(p);
+      }
+    }
+  }
+
   logger.info({ total: pools.length }, 'Total pools discovered with data');
-  return pools.slice(0, limit);
+  const solanaPools = pools.slice(0, limit);
+
+  // Second source: Binance Alpha candidates (paper-traded through the same
+  // brain; live Alpha trading is gated off — see index.ts ALPHA_LIVE_GATE).
+  let alphaPools: DiscoveredPool[] = [];
+  try {
+    alphaPools = await discoverAlphaPools(5);
+  } catch (e) {
+    logger.warn({ err: e }, 'Binance Alpha discovery failed');
+  }
+
+  return [...solanaPools, ...alphaPools];
 }
