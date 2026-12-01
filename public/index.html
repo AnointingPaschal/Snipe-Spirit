@@ -9,63 +9,68 @@
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap');
         
-        :root { 
-            --bg: #000000;
-            --panel: #050a05;
-            --border: #004411;
-            --green: #00ff41;
-            --yellow: #ffea00;
-            --red: #ff2a2a;
-            --blue: #00aaff;
-            --text-main: #b3ffc2;
-            --text-muted: #4d9961;
-            --font-mono: 'Share Tech Mono', monospace;
+        :root {
+            --bg: #0B0E11;
+            --panel: #FFFFFF;
+            --card: #FFFFFF;
+            --border: #E6E8EB;
+            --green: #16A34A;
+            --yellow: #F0B90B;
+            --binance: #F0B90B;
+            --red: #DC2626;
+            --blue: #2563EB;
+            --text-main: #111418;
+            --text-on-dark: #FFFFFF;
+            --text-muted: #6B7280;
+            --font-mono: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
         }
         
         * { box-sizing: border-box; margin: 0; padding: 0; border-radius: 0; }
         
-        body { 
-            background: var(--bg); 
-            color: var(--text-main); 
-            font-family: var(--font-mono); 
-            padding: 15px; 
-            display: flex; flex-direction: column; gap: 15px; 
+        body {
+            background: var(--bg);
+            color: var(--text-on-dark);
+            font-family: var(--font-mono);
+            padding: 16px 16px 96px;
+            display: flex; flex-direction: column; gap: 14px;
             min-height: 100vh;
-            overflow-y: auto; 
+            overflow-y: auto;
             overflow-x: hidden;
-            text-transform: uppercase;
-            font-size: 12px;
+            font-size: 13px;
+            max-width: 760px;
+            margin: 0 auto;
         }
+        @media (min-width: 760px) { body { padding: 24px 24px 110px; } }
 
-        #matrix-bg { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: -1; opacity: 0.15; pointer-events: none; }
+        #matrix-bg { display: none; }
         
-        .header-container { display: flex; flex-direction: column; gap: 12px; border-bottom: 1px solid var(--border); padding-bottom: 12px; }
+        .header-container { display: flex; flex-direction: column; gap: 12px; border-bottom: 1px solid #23282F; padding-bottom: 12px; }
         .brand-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;}
         
         .brand-area { display: flex; align-items: center; gap: 15px; }
-        .brand { font-size: 20px; font-weight: bold; color: var(--green); letter-spacing: 1px;}
-        .network-select { background: #000; border: 1px solid var(--green); color: var(--yellow); padding: 4px 10px; font-family: inherit; font-size: 14px; outline: none; font-weight: bold; cursor: pointer;}
+        .brand { font-size: 22px; font-weight: 800; color: var(--text-on-dark); letter-spacing: -0.5px; } .brand i { color: var(--binance); }
+        .network-select { background: #171B21; border: 1px solid #2A2F36; color: var(--binance); padding: 6px 12px; border-radius: 999px; font-family: inherit; font-size: 13px; outline: none; font-weight: 700; cursor: pointer; }
         
         .tab-nav { display: flex; gap: 8px; flex-wrap: wrap;}
-        .tab-btn { background: #000; border: 1px solid var(--border); color: var(--text-muted); padding: 6px 12px; cursor: pointer; font-family: inherit; font-size: 12px; transition: 0.2s;}
-        .tab-btn:hover { background: var(--border); color: var(--text-main); }
-        .tab-btn.active { background: var(--border); color: var(--yellow); border-color: var(--yellow); font-weight: bold; }
+        .tab-btn { background: #171B21; border: 1px solid #2A2F36; color: #9CA3AF; padding: 8px 14px; border-radius: 999px; cursor: pointer; font-family: inherit; font-size: 12px; font-weight: 600; transition: 0.2s; }
+        .tab-btn:hover { background: #23282F; color: #fff; }
+        .tab-btn.active { background: var(--binance); color: #0B0E11; border-color: var(--binance); font-weight: 800; }
         
         .top-bar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;}
         
-        .balances { display: flex; gap: 20px; font-size: 14px; background: var(--panel); padding: 8px 15px; border: 1px solid var(--border); align-items: center;}
+        .balances { display: flex; gap: 20px; font-size: 14px; background: var(--panel); color: var(--text-main); padding: 10px 16px; border: 1px solid var(--border); border-radius: 16px; align-items: center; box-shadow: 0 1px 3px rgba(0,0,0,0.25); }
         .bal-val { color: var(--green); font-weight: bold; }
         .bal-usd { color: var(--text-muted); font-size: 11px; margin-left: 5px; }
 
         .controls { display: flex; gap: 8px; flex-wrap: wrap;}
-        .btn { background: #000; border: 1px solid var(--border); color: var(--text-main); padding: 8px 15px; cursor: pointer; font-family: inherit; font-size: 11px; font-weight: bold; transition: 0.1s;}
-        .btn:hover { background: var(--border); color: var(--green); }
-        .btn-green { border-color: var(--green); color: var(--green); } .btn-green:hover { background: var(--green); color: #000; }
-        .btn-yellow { border-color: var(--yellow); color: var(--yellow); } .btn-yellow:hover { background: var(--yellow); color: #000; }
-        .btn-red { border-color: var(--red); color: var(--red); } .btn-red:hover { background: var(--red); color: #000; }
+        .btn { background: #171B21; border: 1px solid #2A2F36; color: #fff; padding: 8px 15px; border-radius: 999px; cursor: pointer; font-family: inherit; font-size: 11px; font-weight: 700; transition: 0.1s; }
+        .btn:hover { background: #23282F; color: var(--binance); }
+        .btn-green { background: var(--binance); border-color: var(--binance); color: #0B0E11; } .btn-green:hover { background: #FFC91F; color: #0B0E11; }
+        .btn-yellow { background: var(--binance); border-color: var(--binance); color: #0B0E11; } .btn-yellow:hover { background: #FFC91F; color: #0B0E11; }
+        .btn-red { background: #171B21; border-color: var(--red); color: #F87171; } .btn-red:hover { background: var(--red); color: #fff; }
 
         .stats-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
-        .stat-box { background: var(--panel); border: 1px solid var(--border); padding: 10px 15px; display: flex; flex-direction: column; gap: 4px; }
+        .stat-box { background: var(--panel); color: var(--text-main); border: 1px solid var(--border); border-radius: 16px; padding: 12px 15px; display: flex; flex-direction: column; gap: 4px; box-shadow: 0 1px 3px rgba(0,0,0,0.25); }
         .stat-label { font-size: 11px; color: var(--text-muted); display: flex; align-items: center; gap: 5px;}
         .stat-val { font-size: 22px; font-weight: bold; color: var(--yellow); transition: color 0.3s;}
         
@@ -75,44 +80,44 @@
         .main-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; align-items: start; }
         @media (max-width: 900px) { .main-grid { grid-template-columns: 1fr; } }
         
-        .panel { background: var(--panel); border: 1px solid var(--border); display: flex; flex-direction: column; }
-        .panel-header { display: flex; justify-content: space-between; align-items: center; background: #0a140a; padding: 8px 15px; border-bottom: 1px solid var(--border); font-size: 12px; font-weight: bold; color: var(--green);}
+        .panel { background: var(--panel); color: var(--text-main); border: 1px solid var(--border); border-radius: 18px; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 1px 4px rgba(0,0,0,0.25); }
+        .panel-header { display: flex; justify-content: space-between; align-items: center; background: #0B0E11; padding: 10px 15px; border-bottom: 1px solid var(--border); font-size: 12px; font-weight: 800; color: #fff; } .panel-header .fa-solid { color: var(--binance); }
         .panel-content { display: flex; flex-direction: column; padding: 15px; gap: 15px;}
         
         .manual-snipe-box { display: flex; gap: 10px; }
-        .manual-input { flex: 1; background: #000; border: 1px solid var(--border); color: var(--green); padding: 8px 12px; font-family: inherit; font-size: 12px; outline: none;}
-        .manual-input:focus { border-color: var(--yellow); }
+        .manual-input { flex: 1; background: #F4F5F7; border: 1px solid var(--border); color: var(--text-main); padding: 10px 12px; border-radius: 12px; font-family: inherit; font-size: 12px; outline: none; }
+        .manual-input:focus { border-color: var(--binance); }
         
-        #target-navigator { display: none; justify-content: space-between; align-items: center; background: #000; border: 1px dashed var(--border); padding: 6px 12px; }
+        #target-navigator { display: none; justify-content: space-between; align-items: center; background: #F4F5F7; border: 1px dashed var(--border); border-radius: 12px; padding: 6px 12px; }
         #target-counter { font-size: 12px; font-weight: bold; color: var(--yellow); }
 
-        #scan-card { display: none; background: #000; border: 1px solid var(--border); flex-direction: column; }
+        #scan-card { display: none; background: var(--card); color: var(--text-main); border: 1px solid var(--border); border-radius: 16px; flex-direction: column; overflow: hidden; }
         .ds-header-img { width: 100%; height: 120px; object-fit: cover; border-bottom: 1px solid var(--border); display: none; }
-        .ds-socials { display: flex; justify-content: center; background: #111; padding: 6px; border-bottom: 1px solid var(--border); gap: 15px; }
+        .ds-socials { display: flex; justify-content: center; background: #F4F5F7; padding: 6px; border-bottom: 1px solid var(--border); gap: 15px; }
         .ds-socials a { color: var(--text-muted); text-decoration: none; font-size: 14px; transition: 0.2s;}
-        .ds-socials a:hover { color: var(--green); }
+        .ds-socials a:hover { color: var(--binance); }
         .ds-inner-pad { padding: 15px; display: flex; flex-direction: column; gap: 15px;}
-        .scan-title { font-size: 16px; font-weight: bold; color: var(--yellow); display: flex; justify-content: space-between; align-items: center; }
+        .scan-title { font-size: 16px; font-weight: 800; color: var(--text-main); display: flex; justify-content: space-between; align-items: center; }
         
         .scan-data-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
         @media (max-width: 600px) { .scan-data-grid { grid-template-columns: repeat(2, 1fr); } }
-        .sd-box { background: #050a05; border: 1px solid var(--border); padding: 8px; display: flex; flex-direction: column; gap: 4px; }
+        .sd-box { background: #F4F5F7; border: 1px solid var(--border); border-radius: 12px; padding: 8px; display: flex; flex-direction: column; gap: 4px; }
         .sd-label { font-size: 10px; color: var(--text-muted); }
-        .sd-val { font-size: 14px; font-weight: bold; color: var(--green); }
+        .sd-val { font-size: 14px; font-weight: 800; color: var(--text-main); }
         .pos { color: var(--green) !important; } .neg { color: var(--red) !important; }
         
-        .ds-split { display: grid; grid-template-columns: 1fr 1.5fr; gap: 15px; background: #050a05; border: 1px solid var(--border); padding: 10px; }
+        .ds-split { display: grid; grid-template-columns: 1fr 1.5fr; gap: 15px; background: #F4F5F7; border: 1px solid var(--border); border-radius: 12px; padding: 10px; }
         .ds-bar-wrap { width: 100%; height: 6px; background: var(--red); display: flex; border-radius: 3px; overflow: hidden; margin-top: 4px; }
-        .ds-bar-green { height: 100%; background: var(--green); transition: 0.5s; }
+        .ds-bar-green { height: 100%; background: var(--binance); transition: 0.5s; }
         .ds-row { display: flex; justify-content: space-between; font-size: 10px; color: var(--text-muted); margin-bottom: 2px;}
 
-        .time-ribbon { display: flex; justify-content: space-between; background: #050a05; border: 1px solid var(--border); padding: 8px 12px; font-size: 11px; margin-top: -7px;}
+        .time-ribbon { display: flex; justify-content: space-between; background: #F4F5F7; border: 1px solid var(--border); border-radius: 12px; padding: 8px 12px; font-size: 11px; margin-top: -7px; }
         .time-ribbon span { color: var(--text-muted); }
 
-        #ai-insight-box { background: #000; border: 1px dashed var(--border); padding: 12px; }
+        #ai-insight-box { background: #FFF8E1; border: 1px dashed var(--binance); border-radius: 12px; padding: 12px; }
         
         #view-terminal .panel { height: 400px; flex: none; }
-        .session-log { font-size: 12px; line-height: 1.5; padding: 15px; background: #000; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; flex: 1; }
+        .session-log { font-size: 12px; line-height: 1.5; padding: 15px; background: #0B0E11; color: #E5E7EB; border-radius: 16px; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; flex: 1; }
         .log-entry { word-wrap: break-word; padding-left: 8px; border-left: 2px solid transparent;} 
         .log-buy { color: var(--green); border-color: var(--green); } 
         .log-sell { color: var(--yellow); border-color: var(--yellow); } 
@@ -123,35 +128,42 @@
         .positions-container { display: grid; grid-template-columns: 1fr; gap: 12px; }
         @media (min-width: 1200px) { .positions-container { grid-template-columns: 1fr 1fr; } }
         
-        .position-card { background: #000; border: 1px solid var(--border); padding: 12px; display: flex; flex-direction: column; gap: 8px; position: relative; transition: 0.2s;}
-        .position-card:hover { border-color: var(--green); box-shadow: 0 0 10px rgba(0,255,65,0.1); }
+        .position-card { background: var(--card); color: var(--text-main); border: 1px solid var(--border); border-radius: 16px; padding: 14px; display: flex; flex-direction: column; gap: 8px; position: relative; transition: 0.2s; box-shadow: 0 1px 3px rgba(0,0,0,0.25); }
+        .position-card:hover { border-color: var(--binance); box-shadow: 0 4px 16px rgba(240,185,11,0.18); }
         .position-card.closed { opacity: 0.5; border-style: dashed; }
         .clickable-area { cursor: pointer; display: flex; flex-direction: column; gap: 8px; }
         .pos-header { display: flex; justify-content: space-between; align-items: flex-start;}
-        .pos-title { font-size: 15px; font-weight: bold; color: var(--green); display: flex; align-items: center; gap: 6px; }
+        .pos-title { font-size: 15px; font-weight: 800; color: var(--text-main); display: flex; align-items: center; gap: 6px; }
         .pos-symbol { font-size: 11px; color: var(--yellow); display: block; margin-top: 2px;}
         .multiplier-badge { background: #111; padding: 4px 8px; font-size: 13px; font-weight: bold; border: 1px solid; }
         
-        .pos-mint { font-size: 10px; color: var(--text-muted); word-break: break-all; padding: 4px; background: #050a05; border: 1px dashed var(--border);}
-        .pos-stats { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-main); background: #000; padding: 6px; border: 1px solid var(--border);}
-        .pos-stats.live-pnl { background: rgba(0, 255, 65, 0.05); border-color: var(--green); }
+        .pos-mint { font-size: 10px; color: var(--text-muted); word-break: break-all; padding: 6px 8px; background: #F4F5F7; border: 1px dashed var(--border); border-radius: 8px; }
+        .pos-stats { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-main); background: #F4F5F7; padding: 8px; border: 1px solid var(--border); border-radius: 10px; }
+        .pos-stats.live-pnl { background: rgba(22, 163, 74, 0.08); border-color: var(--green); }
         .pos-stats.live-loss { background: rgba(255, 42, 42, 0.05); border-color: var(--red); }
         
         .action-row { display: flex; gap: 8px; margin-top: 5px; z-index: 10; position: relative;}
         .action-row .btn { flex: 1; padding: 6px; font-size: 10px; }
         
-        .delete-btn { background: #000; border: 1px solid var(--border); color: var(--red); cursor: pointer; padding: 4px 8px; font-size: 12px; font-weight: bold; transition: 0.2s; z-index: 10; position: relative;}
+        .delete-btn { background: #fff; border: 1px solid var(--border); color: var(--red); cursor: pointer; padding: 4px 8px; font-size: 12px; font-weight: bold; transition: 0.2s; z-index: 10; position: relative; border-radius: 8px; }
         .delete-btn:hover { background: var(--red); color: #000; }
 
-        .config-modal { display: none; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); background: var(--bg); border: 2px solid var(--green); padding: 25px; z-index: 100; width: 95%; max-width: 750px; max-height: 90vh; overflow-y: auto; }
-        .modal-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px dashed var(--green); padding-bottom: 15px; margin-bottom: 20px;}
+        .config-modal { display: none; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); background: #fff; color: var(--text-main); border: 1px solid var(--border); border-radius: 20px; padding: 25px; z-index: 100; width: 95%; max-width: 750px; max-height: 90vh; overflow-y: auto; box-shadow: 0 20px 60px rgba(0,0,0,0.5); }
+        .modal-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px dashed var(--border); padding-bottom: 15px; margin-bottom: 20px; }
         .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; }
         @media (max-width: 600px) { .grid-3 { grid-template-columns: 1fr; } }
         .input-group { margin-bottom: 15px; } 
-        .input-group label { font-size: 11px; color: var(--green); display:block; margin-bottom:5px; }
-        .input-group input, .input-group select { width: 100%; background: #000; border: 1px solid var(--border); color: var(--yellow); padding: 10px; font-family: inherit; font-size: 12px; outline: none;}
-        .input-group input:focus, .input-group select:focus { border-color: var(--green); }
-        .section-title { font-size: 11px; color: #000; background: var(--green); padding: 5px 10px; margin-top: 20px; margin-bottom: 15px; font-weight: bold;}
+        .input-group label { font-size: 11px; color: var(--text-main); font-weight: 700; display:block; margin-bottom:5px; }
+        .input-group input, .input-group select { width: 100%; background: #F4F5F7; border: 1px solid var(--border); color: var(--text-main); padding: 10px; border-radius: 10px; font-family: inherit; font-size: 12px; outline: none; }
+        .input-group input:focus, .input-group select:focus { border-color: var(--binance); }
+        .section-title { font-size: 11px; color: #0B0E11; background: var(--binance); border-radius: 8px; padding: 6px 10px; margin-top: 20px; margin-bottom: 15px; font-weight: 800; }
+        .bottom-nav { position: fixed; left: 50%; transform: translateX(-50%); bottom: 14px; z-index: 90; display: flex; gap: 4px; background: #171B21; border: 1px solid #2A2F36; border-radius: 999px; padding: 6px; box-shadow: 0 8px 30px rgba(0,0,0,0.55); max-width: calc(100vw - 24px); overflow-x: auto; }
+        .bottom-nav button { flex: 1; white-space: nowrap; background: transparent; border: none; color: #9CA3AF; font-family: inherit; font-size: 11px; font-weight: 700; padding: 9px 13px; border-radius: 999px; cursor: pointer; display: flex; align-items: center; gap: 6px; }
+        .bottom-nav button.active { background: var(--binance); color: #0B0E11; }
+        .alpha-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: #F4F5F7; border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; font-size: 12px; }
+        .alpha-row b { font-size: 13px; }
+        .exit-plan { font-size: 10px; color: var(--text-muted); background: #FFF8E1; border: 1px dashed var(--binance); border-radius: 8px; padding: 6px 8px; }
+        .exit-plan b { color: var(--text-main); }
     </style>
 </head>
 <body>
@@ -168,10 +180,11 @@
                 </select>
             </div>
             <div class="tab-nav">
-                <button class="tab-btn active" onclick="switchTab('radar')"><i class="fa-solid fa-radar"></i> Scanner & Vault</button>
-                <button class="tab-btn" onclick="switchTab('watchlist')"><i class="fa-solid fa-list"></i> Watchlist</button>
-                <button class="tab-btn" onclick="switchTab('feed')"><i class="fa-solid fa-satellite-dish"></i> Live Signals</button>
-                <button class="tab-btn" onclick="switchTab('terminal')"><i class="fa-solid fa-terminal"></i> Activity Logs</button>
+                <button class="tab-btn active" data-tab="radar" onclick="switchTab('radar')"><i class="fa-solid fa-radar"></i> Scanner & Vault</button>
+                <button class="tab-btn" data-tab="alpha" onclick="switchTab('alpha')"><i class="fa-solid fa-coins"></i> Alpha</button>
+                <button class="tab-btn" data-tab="watchlist" onclick="switchTab('watchlist')"><i class="fa-solid fa-list"></i> Watchlist</button>
+                <button class="tab-btn" data-tab="feed" onclick="switchTab('feed')"><i class="fa-solid fa-satellite-dish"></i> Live Signals</button>
+                <button class="tab-btn" data-tab="terminal" onclick="switchTab('terminal')"><i class="fa-solid fa-terminal"></i> Activity Logs</button>
             </div>
         </div>
         <div class="top-bar">
@@ -268,8 +281,13 @@
             <div class="input-group"><label>Take-Profit Stage 1 Sell Amount (%)</label><input type="number" id="TP1_AMOUNT" value="50"></div>
         </div>
         <div class="grid-3">
-            <div class="input-group"><label>Take-Profit Stage 2 Gain (%)</label><input type="number" id="TP2_PERCENT" value="200"></div>
+            <div class="input-group"><label>Take-Profit Stage 2 Gain (%)</label><input type="number" id="TP2_PERCENT" value="300"></div>
             <div class="input-group"><label>Take-Profit Stage 2 Sell Amount (%)</label><input type="number" id="TP2_AMOUNT" value="100"></div>
+        </div>
+
+        <div class="section-title"><i class="fa-solid fa-percent"></i> Dev Fee</div>
+        <div class="grid-3">
+            <div class="input-group"><label>Dev Fee (BPS, 100 = 1%, 0 = off)</label><input type="number" id="DEV_FEE_BPS" value="100"></div>
         </div>
 
         <div class="section-title"><i class="fa-solid fa-shield-halved"></i> Security Checks (Solana Only)</div>
@@ -355,6 +373,21 @@
         </div>
     </div>
 
+    <div id="view-alpha" class="screen-view">
+        <div class="panel">
+            <div class="panel-header">
+                <span style="color:var(--binance)"><i class="fa-solid fa-coins"></i> Binance Alpha</span>
+                <button class="btn btn-yellow" style="padding: 6px 15px;" onclick="loadAlpha(true)"><i class="fa-solid fa-rotate"></i> Refresh</button>
+            </div>
+            <div class="panel-content">
+                <div style="font-size:11px; color:var(--text-muted);">Early-stage tokens listed on Binance Alpha (public list, no key). Paper only — live Alpha trading is not implemented yet.</div>
+                <div id="alpha-container" style="display:flex; flex-direction:column; gap:8px;">
+                    <div style="text-align:center; padding:30px; color:var(--text-muted);">Tap Refresh to load Alpha tokens.</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <div id="view-watchlist" class="screen-view">
         <div class="panel">
             <div class="panel-header"><span style="color:var(--yellow)"><i class="fa-solid fa-list"></i> Watchlist</span></div>
@@ -396,28 +429,7 @@
 
     <script src="/socket.io/socket.io.js"></script>
     <script>
-        const canvas = document.getElementById('matrix-bg');
-        const ctx = canvas.getContext('2d');
-        canvas.width = window.innerWidth; canvas.height = window.innerHeight;
-        const letters = '010101XYZSYS'.split('');
-        const fontSize = 12;
-        const columns = canvas.width / fontSize;
-        const drops = Array(Math.floor(columns)).fill(1);
-        
-        function drawMatrix() {
-            ctx.fillStyle = 'rgba(0, 0, 0, 0.05)';
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
-            ctx.fillStyle = '#00ff41';
-            ctx.font = fontSize + 'px monospace';
-            for (let i = 0; i < drops.length; i++) {
-                const text = letters[Math.floor(Math.random() * letters.length)];
-                ctx.fillText(text, i * fontSize, drops[i] * fontSize);
-                if (drops[i] * fontSize > canvas.height && Math.random() > 0.975) drops[i] = 0;
-                drops[i]++;
-            }
-        }
-        setInterval(drawMatrix, 50);
-        window.addEventListener('resize', () => { canvas.width = window.innerWidth; canvas.height = window.innerHeight; });
+        // Matrix rain removed in v2 restyle (black / white / Binance yellow).
 
         const socket = io();
         let botActive = false;
@@ -438,7 +450,7 @@
         let currentFeedPage = 1;
         const feedItemsPerPage = 12;
 
-        const configFields = ["ACTIVE_NETWORK", "SCAN_SOURCE", "RADAR_CATEGORY", "PRIVATE_KEY","RPC_ENDPOINT","RPC_WEBSOCKET_ENDPOINT","COMMITMENT_LEVEL","QUOTE_AMOUNT","BUY_SLIPPAGE","COMPUTE_UNIT_PRICE", "BSC_PRIVATE_KEY", "BSC_RPC", "BSC_SLIPPAGE", "ETH_PRIVATE_KEY", "ETH_RPC", "ETH_SLIPPAGE", "AUTO_SELL_ENABLED","STOP_LOSS_PERCENT","TP1_PERCENT","TP1_AMOUNT","TP2_PERCENT","TP2_AMOUNT", "MIN_LIQUIDITY", "MIN_MCAP", "MIN_AGE_MINS", "SCAN_LIMIT", "CHECK_IF_BURNED","RUGCHECK_XYZ_CHECK"];
+        const configFields = ["ACTIVE_NETWORK", "SCAN_SOURCE", "RADAR_CATEGORY", "PRIVATE_KEY","RPC_ENDPOINT","RPC_WEBSOCKET_ENDPOINT","COMMITMENT_LEVEL","QUOTE_AMOUNT","BUY_SLIPPAGE","COMPUTE_UNIT_PRICE", "BSC_PRIVATE_KEY", "BSC_RPC", "BSC_SLIPPAGE", "ETH_PRIVATE_KEY", "ETH_RPC", "ETH_SLIPPAGE", "AUTO_SELL_ENABLED","STOP_LOSS_PERCENT","TP1_PERCENT","TP1_AMOUNT","TP2_PERCENT","TP2_AMOUNT", "MIN_LIQUIDITY", "MIN_MCAP", "MIN_AGE_MINS", "SCAN_LIMIT", "CHECK_IF_BURNED","RUGCHECK_XYZ_CHECK", "DEV_FEE_BPS"];
 
         async function fetchPricesFrontend() {
             try {
@@ -514,11 +526,42 @@
         }
 
         function switchTab(tabId) {
-            document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-            event.target.classList.add('active');
+            document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === tabId));
             document.querySelectorAll('.screen-view').forEach(v => v.classList.remove('active'));
-            document.getElementById(`view-${tabId}`).classList.add('active');
+            const view = document.getElementById(`view-${tabId}`);
+            if (view) view.classList.add('active');
+            if (tabId === 'alpha') loadAlpha();
             if(tabId === 'terminal') { const lb = document.getElementById('bot-logs'); lb.scrollTop = lb.scrollHeight; }
+        }
+
+        // Binance Alpha tab: public list via the dashboard backend (no key).
+        let alphaLoadedAt = 0;
+        async function loadAlpha(force) {
+            const container = document.getElementById('alpha-container');
+            if (!force && Date.now() - alphaLoadedAt < 30000 && container.dataset.loaded === '1') return;
+            container.innerHTML = '<div style="text-align:center; padding:30px; color:var(--text-muted);">Loading Alpha tokens…</div>';
+            try {
+                const res = await fetch('/api/alpha');
+                const data = await res.json();
+                if (!data.ok) throw new Error(data.error || 'Alpha list failed');
+                alphaLoadedAt = Date.now();
+                container.dataset.loaded = '1';
+                if (!data.tokens.length) {
+                    container.innerHTML = '<div style="text-align:center; padding:30px; color:var(--text-muted);">No Alpha tokens right now.</div>';
+                    return;
+                }
+                container.innerHTML = data.tokens.map(t => `
+                    <div class="alpha-row">
+                        <div><b>${t.symbol}</b> <span style="color:var(--text-muted);">${t.name || ''}</span><br>
+                        <span style="color:var(--text-muted); font-size:11px;">${t.chain || 'alpha'} · ${t.tokenId}</span></div>
+                        <div style="text-align:right;">
+                            <b>${t.priceUsd ? '$' + Number(t.priceUsd).toFixed(6) : '--'}</b><br>
+                            <span style="color:var(--text-muted); font-size:11px;">Vol 24h $${t.volume24hUsd ? Math.floor(t.volume24hUsd).toLocaleString() : '--'}</span>
+                        </div>
+                    </div>`).join('');
+            } catch (e) {
+                container.innerHTML = `<div style="text-align:center; padding:30px; color:var(--red);">Binance Alpha unreachable right now — try again in a minute.</div>`;
+            }
         }
 
         function loadToScanner(mint) {
@@ -880,6 +923,8 @@
                             <span>MC Now: $${meta.mcap > 0 ? Math.floor(meta.mcap).toLocaleString() : '--'}</span>
                         </div>
 
+                        <div class="exit-plan">Exit plan — SL <b>${document.getElementById('STOP_LOSS_PERCENT')?.value ?? -20}%</b> (sells 100%) · TP1 <b>+${document.getElementById('TP1_PERCENT')?.value ?? 100}%</b> sells <b>${document.getElementById('TP1_AMOUNT')?.value ?? 50}%</b>${pos.tp1Triggered ? ' ✓ done' : ''} · TP2 <b>+${document.getElementById('TP2_PERCENT')?.value ?? 300}%</b> sells rest${pos.tp2Triggered ? ' ✓ done' : ''}</div>
+
                         ${!isClosed ? `
                         <div class="pos-stats ${pnlContainerClass}" style="margin-top:-6px;">
                             <span>Inv: ${invested.toFixed(4)} ${posChain}</span>
@@ -1094,5 +1139,13 @@
         function executeManual() { const target = document.getElementById('manualTarget').value.trim(); if (target.length > 30) socket.emit('execute_manual', target); }
         function executeManualSell(mint, percentage) { event.stopPropagation(); if (confirm(`Execute market dump for ${percentage}% of this asset?`)) { socket.emit('execute_sell', { targetMint: mint, percentage: percentage }); } }
     </script>
+
+    <nav class="bottom-nav" aria-label="Main navigation">
+        <button data-tab="radar" class="active" onclick="switchTab('radar')"><i class="fa-solid fa-radar"></i> Scanner</button>
+        <button data-tab="alpha" onclick="switchTab('alpha')"><i class="fa-solid fa-coins"></i> Alpha</button>
+        <button data-tab="watchlist" onclick="switchTab('watchlist')"><i class="fa-solid fa-list"></i> Watchlist</button>
+        <button data-tab="feed" onclick="switchTab('feed')"><i class="fa-solid fa-satellite-dish"></i> Signals</button>
+        <button data-tab="terminal" onclick="switchTab('terminal')"><i class="fa-solid fa-terminal"></i> Logs</button>
+    </nav>
 </body>
 </html>
