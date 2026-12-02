@@ -59,47 +59,11 @@ function TokenLogo({ token, size = 44 }: { token: Token | WatchItem | SniperToke
   return (
     <div
       style={{ width: size, height: size }}
-      className="flex shrink-0 items-center justify-center bg-green text-lg font-black text-black"
+      className="flex shrink-0 items-center justify-center bg-green text-lg font-black text-white"
     >
       {(token.symbol || '?').slice(0, 1)}
     </div>
   );
-}
-
-/* Matrix rain — original canvas effect, subtle, off when reduced motion. */
-function MatrixRain() {
-  const ref = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const canvas = ref.current;
-    if (!canvas) return;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    const resize = () => { canvas.width = window.innerWidth; canvas.height = window.innerHeight; };
-    resize();
-    const letters = '010101XYZSYS'.split('');
-    const fontSize = 12;
-    let drops: number[] = [];
-    const initDrops = () => { drops = Array(Math.floor(canvas.width / fontSize)).fill(1); };
-    initDrops();
-    const draw = () => {
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.05)';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.fillStyle = '#00ff41';
-      ctx.font = fontSize + 'px monospace';
-      for (let i = 0; i < drops.length; i++) {
-        const text = letters[Math.floor(Math.random() * letters.length)];
-        ctx.fillText(text, i * fontSize, drops[i] * fontSize);
-        if (drops[i] * fontSize > canvas.height && Math.random() > 0.975) drops[i] = 0;
-        drops[i]++;
-      }
-    };
-    const t = setInterval(draw, 50);
-    const onResize = () => { resize(); initDrops(); };
-    window.addEventListener('resize', onResize);
-    return () => { clearInterval(t); window.removeEventListener('resize', onResize); };
-  }, []);
-  return <canvas id="matrix-bg" ref={ref} aria-hidden />;
 }
 
 function Skeleton({ className = '' }: { className?: string }) {
@@ -400,7 +364,6 @@ export default function App() {
 
   return (
     <div className="min-h-full text-main">
-      <MatrixRain />
       <div className="relative w-full">
         <div className="header-container">
           <div className="brand-row">
@@ -412,9 +375,9 @@ export default function App() {
                 onChange={(e) => { if (e.target.value !== 'SOL') setToast('BSC / ETH trading is not wired into this Cloudflare build — Solana only.'); }}
                 aria-label="Active network"
               >
-                <option value="SOL">◎ SOLANA (SVM)</option>
-                <option value="BSC">⟠ BINANCE (EVM)</option>
-                <option value="ETH">Ξ ETHEREUM (EVM)</option>
+                <option value="SOL">◎ Solana (SVM)</option>
+                <option value="BSC">⟠ Binance (EVM)</option>
+                <option value="ETH">Ξ Ethereum (EVM)</option>
               </select>
             </div>
             <div className="tab-nav">
@@ -558,7 +521,7 @@ function HomeTab({ state, analytics, equitySeries, killOn, onToggleKill, onGo, i
               </p>
             )}
           </div>
-          <button onClick={onOpenMode} className="shrink-0 bg-green px-4 py-3 text-sm font-black text-black transition active:scale-[0.97]">
+          <button onClick={onOpenMode} className="shrink-0 bg-green px-4 py-3 text-sm font-black text-white transition active:scale-[0.97]">
             {isLive ? 'Switch to paper' : 'Go live…'}
           </button>
         </div>
@@ -566,12 +529,12 @@ function HomeTab({ state, analytics, equitySeries, killOn, onToggleKill, onGo, i
 
       <section className="panel p-5">
         <div className="flex items-center justify-between">
-          <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-muted">
+          <p className="flex items-center gap-1.5 text-xs font-bold tracking-wide text-muted">
             <Wallet size={14} /> {isLive ? 'Paper balance (virtual)' : 'Paper balance'}
           </p>
-          <span className=" bg-green px-2 py-1 text-[10px] font-black uppercase tracking-wider text-black">Virtual $10,000 start</span>
+          <span className=" bg-green px-2 py-1 text-[10px] font-black tracking-wider text-white">Virtual $10,000 start</span>
         </div>
-        <p className="mt-2 text-4xl font-black tabular-nums text-yellow">{fmtUsd(state.balance)}</p>
+        <p className="mt-2 text-4xl font-black tabular-nums text-main">{fmtUsd(state.balance)}</p>
         <div className="mt-1 flex flex-wrap items-center gap-3 text-sm">
           <span className="text-muted">Equity <b className="text-main">{fmtUsd(state.equity)}</b></span>
           <span className={`flex items-center gap-1 font-bold ${(state.realizedPnl ?? 0) >= 0 ? 'text-green' : 'text-red'}`}>
@@ -590,7 +553,7 @@ function HomeTab({ state, analytics, equitySeries, killOn, onToggleKill, onGo, i
             ['Daily loss', `${fmtUsd(state.dailyLoss)} / ${fmtUsd(Number(state.settings.daily_loss_limit_usd))}`],
           ].map(([label, value]) => (
             <div key={label} className=" bg-panel p-3">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">{label}</p>
+              <p className="text-[11px] font-semibold tracking-wide text-muted">{label}</p>
               <p className="mt-0.5 text-sm font-black">{value}</p>
             </div>
           ))}
@@ -613,7 +576,7 @@ function HomeTab({ state, analytics, equitySeries, killOn, onToggleKill, onGo, i
               ['Total P&L', fmtUsd(analytics.totalPnl)],
             ].map(([k, v]) => (
               <div key={k} className=" bg-panel px-3 py-2.5">
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">{k}</p>
+                <p className="text-[11px] font-semibold tracking-wide text-muted">{k}</p>
                 <p className="mt-0.5 font-black tabular-nums">{v}</p>
               </div>
             ))}
@@ -626,7 +589,7 @@ function HomeTab({ state, analytics, equitySeries, killOn, onToggleKill, onGo, i
       <section className={` p-5 ring-1 ${killOn ? 'bg-red/20 ring-red/40' : 'panel'}`}>
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <span className={`flex h-11 w-11 items-center justify-center ${killOn ? 'bg-panel' : 'bg-green text-black'}`}>
+            <span className={`flex h-11 w-11 items-center justify-center ${killOn ? 'bg-panel' : 'bg-green text-white'}`}>
               <Power size={22} />
             </span>
             <div>
@@ -693,7 +656,7 @@ function SniperTab({ feed, log, settings, setSettings, status, loading, busy, sa
 }) {
   const field = (key: keyof SniperSettings, label: string, suffix: string) => (
     <label className="block bg-panel p-4">
-      <span className="text-xs font-bold uppercase tracking-wide text-muted">{label}</span>
+      <span className="text-xs font-bold tracking-wide text-muted">{label}</span>
       <span className="mt-1 flex items-center gap-2">
         <input type="number" min={0} value={settings[key]} onChange={(e) => setSettings({ ...settings, [key]: e.target.value })}
           className="w-full bg-transparent text-xl font-black outline-none" />
@@ -782,30 +745,29 @@ function SniperTab({ feed, log, settings, setSettings, status, loading, busy, sa
         ) : (
           <div className="space-y-2">
             {feed.map((t) => (
-              <div key={t.mint} className="panel flex flex-row items-center gap-3 p-3.5">
-                <TokenLogo token={t} />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <b className="truncate text-[15px]">{t.symbol}</b>
-                    <span className={`shrink-0 px-2 py-0.5 text-[10px] font-black ${t.source === 'ws' ? 'bg-blue/20 text-blue' : 'bg-blue/20 text-blue'}`}>
-                      {t.source === 'ws' ? 'WS · instant' : 'POLL · ~15s'}
-                    </span>
-                    <span className="shrink-0 bg-panel px-2 py-0.5 text-[10px] font-bold text-muted">{ageSeconds(t.detected_at)}s ago</span>
-                  </div>
-                  <p className="truncate text-xs text-muted">{t.name}</p>
-                  <p className="no-upper truncate font-mono text-[11px] text-muted" title={t.mint}>{truncateMint(t.mint)}</p>
-                  <p className="text-[11px] font-semibold text-muted">
-                    Mcap {t.mcap ? fmtCompact(t.mcap) : '—'}{t.price_usd ? ` · ${fmtPrice(t.price_usd)}` : ' · price pending'}
-                  </p>
+            <div key={t.mint} className="panel flex flex-row items-center gap-2.5 p-2.5">
+              <TokenLogo token={t} size={36} />
+              <div className="min-w-0 flex-1 leading-tight">
+                <div className="flex items-center gap-2">
+                  <b className="truncate text-sm">{t.symbol}</b>
+                  <span className={`shrink-0 px-2 py-0.5 text-[10px] font-black ${t.source === 'ws' ? 'bg-blue/20 text-blue' : 'bg-blue/20 text-blue'}`}>
+                    {t.source === 'ws' ? 'WS · instant' : 'POLL · ~15s'}
+                  </span>
+                  <span className="shrink-0 bg-panel px-2 py-0.5 text-[10px] font-bold text-muted">{ageSeconds(t.detected_at)}s ago</span>
                 </div>
-                <button
-                  onClick={() => onBuy(t)}
-                  disabled={busy || !t.price_usd}
-                  className="btn btn-green shrink-0 px-4 py-2.5 text-xs font-black transition active:scale-[0.97] disabled:opacity-40"
-                >
-                  Buy ${settings.sniper_buy_usd || '1'}
-                </button>
+                <p className="truncate text-[11px] text-muted">{t.name} <span className="no-upper font-mono" title={t.mint}>· {truncateMint(t.mint)}</span></p>
+                <p className="text-[11px] font-semibold text-muted">
+                  Mcap {t.mcap ? fmtCompact(t.mcap) : '—'}{t.price_usd ? ` · ${fmtPrice(t.price_usd)}` : ' · price pending'}
+                </p>
               </div>
+              <button
+                onClick={() => onBuy(t)}
+                disabled={busy || !t.price_usd}
+                className="btn btn-green shrink-0 px-3 py-2 text-xs font-black transition active:scale-[0.97] disabled:opacity-40"
+              >
+                Buy ${settings.sniper_buy_usd || '1'}
+              </button>
+            </div>
             ))}
           </div>
         )}
@@ -873,7 +835,7 @@ function ScannerTab({ source, setSource, sort, setSort, tokens, loading, note, q
       <div className="mt-3 grid grid-cols-2 gap-1 bg-panel p-1 ring-1 ring-line">
         {(['solana', 'alpha'] as const).map((s) => (
           <button key={s} onClick={() => setSource(s)}
-            className={` py-2.5 text-sm font-black transition ${source === s ? 'bg-green text-black' : 'text-muted'}`}>
+            className={` py-2.5 text-sm font-black transition ${source === s ? 'bg-green text-white' : 'text-muted'}`}>
             {s === 'solana' ? 'Solana Degen' : 'Binance Alpha'}
           </button>
         ))}
@@ -892,7 +854,7 @@ function ScannerTab({ source, setSource, sort, setSort, tokens, loading, note, q
             <span className="text-xs font-bold text-muted">Sort:</span>
             {(['new', 'volume'] as const).map((s) => (
               <button key={s} onClick={() => setSort(s)}
-                className={` px-3 py-1.5 text-xs font-bold ${sort === s ? 'bg-green text-black' : 'bg-panel text-muted ring-1 ring-line'}`}>
+                className={` px-3 py-1.5 text-xs font-bold ${sort === s ? 'bg-green text-white' : 'bg-panel text-muted ring-1 ring-line'}`}>
                 {s === 'new' ? 'Newest first' : 'Top volume'}
               </button>
             ))}
@@ -930,8 +892,8 @@ function ScannerTab({ source, setSource, sort, setSort, tokens, loading, note, q
         ) : (
           <div className="space-y-2">
             {watchlist.map((w) => (
-              <div key={w.mint} className="panel flex flex-row items-center gap-3 p-3">
-                <TokenLogo token={w} size={40} />
+              <div key={w.mint} className="panel flex flex-row items-center gap-2.5 p-2.5">
+                <TokenLogo token={w} size={36} />
                 <button
                   className="min-w-0 flex-1 text-left"
                   onClick={() => onSelect({
@@ -970,23 +932,22 @@ function ScannerTab({ source, setSource, sort, setSort, tokens, loading, note, q
         <div className="mt-5 space-y-2">
           {tokens.map((t, i) => (
             <button key={`${t.source}-${t.mint}-${t.pairAddress || ''}`} onClick={() => onSelect(t)}
-              className="panel flex flex-row w-full items-center gap-3 p-3.5 text-left transition active:scale-[0.99]">
-              <TokenLogo token={t} />
-              <span className="min-w-0 flex-1">
+              className="panel flex w-full flex-row items-center gap-2.5 p-2 text-left transition active:scale-[0.99]">
+              <TokenLogo token={t} size={36} />
+              <span className="min-w-0 flex-1 leading-tight">
                 <span className="flex items-center gap-2">
-                  <b className="truncate text-[15px]">{t.symbol}</b>
+                  <b className="truncate text-sm">{t.symbol}</b>
                   {source === 'solana' && t.pairCreatedAt && <span className="shrink-0 bg-panel px-2 py-0.5 text-[10px] font-bold text-muted">{timeAgo(t.pairCreatedAt)}</span>}
                   {source === 'alpha' && <span className="shrink-0 bg-panel px-2 py-0.5 text-[10px] font-bold text-muted">{t.chain}</span>}
                 </span>
-                <span className="block truncate text-xs text-muted">{t.name}</span>
-                <span className="mt-0.5 block text-[11px] font-semibold text-muted">
-                  Liq {fmtCompact(t.liquidityUsd || 0)} · MC {fmtCompact(t.mcap || t.fdv || 0)}{t.volume24h ? ` · Vol ${fmtCompact(t.volume24h)}` : ''}
+                <span className="block truncate text-[11px] text-muted">
+                  {t.name} · Liq {fmtCompact(t.liquidityUsd || 0)} · MC {fmtCompact(t.mcap || t.fdv || 0)}{t.volume24h ? ` · Vol ${fmtCompact(t.volume24h)}` : ''}
                 </span>
               </span>
               {i < 12 && t.pairAddress && <RowSpark token={t} />}
-              <span className="shrink-0 text-right">
-                <span className="block text-[15px] font-black tabular-nums">{fmtPrice(t.priceUsd)}</span>
-                <span className={`block text-xs font-bold ${(t.change24h ?? 0) >= 0 ? 'text-green' : 'text-red'}`}>{fmtPct(t.change24h)}</span>
+              <span className="shrink-0 text-right leading-tight">
+                <span className="block text-sm font-black tabular-nums">{fmtPrice(t.priceUsd)}</span>
+                <span className={`block text-[11px] font-bold ${(t.change24h ?? 0) >= 0 ? 'text-green' : 'text-red'}`}>{fmtPct(t.change24h)}</span>
               </span>
             </button>
           ))}
@@ -1007,9 +968,9 @@ function PositionRow({ p, compact }: { p: Position; compact?: boolean }) {
     <div className="panel p-4">
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center bg-green text-lg font-black text-black">{(p.symbol || '?').slice(0, 1)}</div>
+          <div className="flex h-11 w-11 items-center justify-center bg-green text-lg font-black text-white">{(p.symbol || '?').slice(0, 1)}</div>
           <div>
-            <p className="font-black">{p.symbol} <span className="ml-1 bg-panel px-2 py-0.5 text-[10px] font-bold uppercase text-main">{p.source === 'alpha' ? 'Alpha' : p.source === 'pumpfun' ? 'pump.fun' : 'Solana'}</span></p>
+            <p className="font-black">{p.symbol} <span className="ml-1 bg-panel px-2 py-0.5 text-[10px] font-bold text-main">{p.source === 'alpha' ? 'Alpha' : p.source === 'pumpfun' ? 'pump.fun' : 'Solana'}</span></p>
             <p className="text-xs text-muted">Entry {fmtPrice(p.entry_price)} · {timeAgo(p.created_at)}</p>
           </div>
         </div>
@@ -1108,14 +1069,14 @@ function ActivityTab({ trades, analytics }: { trades: Trade[]; analytics: Analyt
       <div className="mt-3 flex flex-wrap gap-2">
         {(['all', 'buys', 'sells', 'auto', 'manual'] as const).map((f) => (
           <button key={f} onClick={() => setFilter(f)}
-            className={` px-3.5 py-2 text-xs font-black capitalize transition ${filter === f ? 'bg-green text-black' : 'bg-panel text-muted ring-1 ring-line'}`}>
+            className={` px-3.5 py-2 text-xs font-black capitalize transition ${filter === f ? 'bg-green text-white' : 'bg-panel text-muted ring-1 ring-line'}`}>
             {f}
           </button>
         ))}
       </div>
       {symbols.length > 1 && (
         <select value={symbolFilter} onChange={(e) => setSymbolFilter(e.target.value)}
-          className="mt-3 w-full bg-panel px-3 py-3 text-sm font-bold text-main ring-1 ring-line outline-none [&>option]:text-black">
+          className="mt-3 w-full bg-panel px-3 py-3 text-sm font-bold text-main ring-1 ring-line outline-none [[&>option]:text-white>option]:text-black">
           <option value="all">All tokens</option>
           {symbols.map((s) => <option key={s} value={s}>{s} only</option>)}
         </select>
@@ -1164,7 +1125,7 @@ function SettingsTab({ form, setForm, saving, onSave, killOn, onToggleKill, rese
 }) {
   const field = (key: keyof Settings, label: string, suffix: string) => (
     <label className="block bg-panel p-4">
-      <span className="text-xs font-bold uppercase tracking-wide text-muted">{label}</span>
+      <span className="text-xs font-bold tracking-wide text-muted">{label}</span>
       <span className="mt-1 flex items-center gap-2">
         <input type="number" min={0} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })}
           className="w-full bg-transparent text-xl font-black outline-none" />
@@ -1202,7 +1163,7 @@ function SettingsTab({ form, setForm, saving, onSave, killOn, onToggleKill, rese
             ? 'Real money moves on every buy and sell. Caps: max trade $' + (state.settings.live_max_trade_usd || '5') + ', daily loss $' + (state.settings.live_daily_loss_usd || '20') + '.'
             : 'No real money moves. Switching to live needs the Worker secrets (SOLANA_PRIVATE_KEY, and BINANCE_API_KEY + BINANCE_API_SECRET for Alpha) plus your confirmation in the sheet.'}
         </p>
-        <button onClick={onOpenMode} className="mt-3 w-full bg-green py-3.5 text-sm font-black text-black transition active:scale-[0.98]">
+        <button onClick={onOpenMode} className="mt-3 w-full bg-green py-3.5 text-sm font-black text-white transition active:scale-[0.98]">
           {isLive ? 'Switch back to paper' : 'Switch to live…'}
         </button>
       </section>
@@ -1214,7 +1175,7 @@ function SettingsTab({ form, setForm, saving, onSave, killOn, onToggleKill, rese
       <section className="panel p-5">
         <p className="font-black">Kill switch</p>
         <p className="mt-1 text-sm text-muted">Pauses all new paper buys, the sniper and the SL/TP engine until you switch it back off.</p>
-        <button onClick={onToggleKill} className={`mt-3 w-full py-3.5 text-sm font-black transition active:scale-[0.98] ${killOn ? 'bg-green text-black' : 'btn btn-green'}`}>
+        <button onClick={onToggleKill} className={`mt-3 w-full py-3.5 text-sm font-black transition active:scale-[0.98] ${killOn ? 'bg-green text-white' : 'btn btn-green'}`}>
           {killOn ? 'Resume auto-trading' : 'Pause auto-trading'}
         </button>
       </section>
@@ -1223,7 +1184,7 @@ function SettingsTab({ form, setForm, saving, onSave, killOn, onToggleKill, rese
         <p className="font-black">Reset paper account</p>
         <p className="mt-1 text-sm text-muted">Back to $10,000 virtual USDC. Clears all positions and history.</p>
         <div className="mt-3 flex gap-2">
-          <button onClick={onReset} className={`flex-1 py-3.5 text-sm font-black transition active:scale-[0.98] ${resetArmed ? 'bg-red text-black' : 'bg-green text-black'}`}>
+          <button onClick={onReset} className={`flex-1 py-3.5 text-sm font-black transition active:scale-[0.98] ${resetArmed ? 'bg-red text-white' : 'bg-green text-white'}`}>
             {resetArmed ? 'Tap again to confirm reset' : 'Reset paper account'}
           </button>
           {resetArmed && <button onClick={onCancelReset} className=" bg-panel px-4 text-sm font-bold text-main ring-1 ring-line">Cancel</button>}
@@ -1269,14 +1230,14 @@ function ModeSheet({ state, isLive, busy, confirm, setConfirm, risk, setRisk, mi
             <div className="mt-2 space-y-2">
               {reqs.map(([label, ok]) => (
                 <div key={label} className="flex items-center gap-2 bg-panel p-3 text-sm">
-                  <span className={`flex h-6 w-6 shrink-0 items-center justify-center text-xs font-black ${ok ? 'bg-green text-black' : 'bg-red text-black'}`}>
+                  <span className={`flex h-6 w-6 shrink-0 items-center justify-center text-xs font-black ${ok ? 'bg-green text-white' : 'bg-red text-white'}`}>
                     {ok ? '✓' : '✕'}
                   </span>
                   <span className={ok ? '' : 'font-semibold'}>{label}</span>
                 </div>
               ))}
               <div className="flex items-center gap-2 bg-panel p-3 text-sm">
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center bg-green text-xs font-black text-black">$</span>
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center bg-green text-xs font-black text-white">$</span>
                 <span>Live caps: max trade ${state.settings.live_max_trade_usd || '5'} · daily loss ${state.settings.live_daily_loss_usd || '20'} · max price impact {state.settings.max_price_impact_pct || '5'}% (change in Settings)</span>
               </div>
             </div>
@@ -1286,11 +1247,11 @@ function ModeSheet({ state, isLive, busy, confirm, setConfirm, risk, setRisk, mi
               Secrets are added in the Cloudflare dashboard (Worker → Settings → Variables → Secrets), never in chat.
             </div>
             <label className="mt-3 flex items-start gap-2 bg-panel p-3 text-sm font-semibold">
-              <input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} className="mt-0.5 h-5 w-5 accent-[#00ff41]" />
+              <input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} className="mt-0.5 h-5 w-5 accent-[#2563EB]" />
               I confirm I want to switch to LIVE trading.
             </label>
             <label className="mt-2 flex items-start gap-2 bg-panel p-3 text-sm font-semibold">
-              <input type="checkbox" checked={risk} onChange={(e) => setRisk(e.target.checked)} className="mt-0.5 h-5 w-5 accent-[#00ff41]" />
+              <input type="checkbox" checked={risk} onChange={(e) => setRisk(e.target.checked)} className="mt-0.5 h-5 w-5 accent-[#2563EB]" />
               I understand real money is at risk and I can lose it.
             </label>
             {missing.length > 0 && (
@@ -1302,7 +1263,7 @@ function ModeSheet({ state, isLive, busy, confirm, setConfirm, risk, setRisk, mi
             <button
               onClick={() => onSwitch('live')}
               disabled={busy || !confirm || !risk || !canGoLive}
-              className="mt-4 w-full bg-red py-4 text-base font-black text-black transition active:scale-[0.98] disabled:opacity-40"
+              className="mt-4 w-full bg-red py-4 text-base font-black text-white transition active:scale-[0.98] disabled:opacity-40"
             >
               {busy ? 'Switching…' : 'Switch to LIVE trading'}
             </button>
@@ -1320,7 +1281,7 @@ function ModeSheet({ state, isLive, busy, confirm, setConfirm, risk, setRisk, mi
             <button
               onClick={() => onSwitch('paper')}
               disabled={busy}
-              className="mt-4 w-full bg-green py-4 text-base font-black text-black transition active:scale-[0.98] disabled:opacity-60"
+              className="mt-4 w-full bg-green py-4 text-base font-black text-white transition active:scale-[0.98] disabled:opacity-60"
             >
               {busy ? 'Switching…' : 'Switch back to PAPER — one tap'}
             </button>
