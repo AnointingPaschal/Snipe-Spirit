@@ -108,8 +108,12 @@ a:hover { color: var(--green); }
 .toggle.on { background: var(--green); border-color: var(--green); color: #000; }
 .toggle.off-danger.on { background: var(--red); border-color: var(--red); color: #000; }
 
-/* Panels */
-.panel { background: var(--panel); border: 1px solid var(--border); display: flex; flex-direction: column; }
+/* Panels — plain boxes only. Do NOT add display:flex here: rows that use
+   `panel flex ...` (sniper feed, scanner, watchlist) need the default row
+   direction, and a column direction here stretched every row into a tall
+   empty box (only ~2 rows per screen). Panels that need a column use
+   .panel-content or their own flex-col utility. */
+.panel { background: var(--panel); border: 1px solid var(--border); }
 .panel-header { display: flex; justify-content: space-between; align-items: center; background: var(--panel-head); padding: 8px 15px; border-bottom: 1px solid var(--border); font-size: 12px; font-weight: bold; color: var(--green); }
 .panel-content { display: flex; flex-direction: column; padding: 15px; gap: 15px; }
 
