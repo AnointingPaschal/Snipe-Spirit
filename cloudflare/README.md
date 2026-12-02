@@ -36,6 +36,28 @@ move every 10 seconds**.
   state — so `last_price` comes back null and every position sat at
   +0.0%). Proof 2026-12-02: CURL $0.000004091 → $0.000004529 in 65s
   (+10.7%) across two consecutive DexScreener reads.
+- **v7.1 fixes (2026-12-02):** (1) the Activity tab has its own real
+  endpoint `GET /api/activity` (trades + sniper buy/failure events,
+  newest first) and every tab is wrapped in an error boundary — a failed
+  tab shows its own error card, never a blank white screen. (2) P&L is
+  measured against entry price × **remaining** qty, not the original
+  amount: after a partial TP1 sell halves the qty, the original amount
+  understates the return (CURL read +26% instead of +152% vs entry) and
+  the recorded P&L of the later close was wrong by $0.50 (fixed in D1,
+  trade #14: −$0.50 → $0.00). Partial sells now also halve `amount_usd`
+  at the source (TP1 exit + manual sell), so later exits stay right.
+  Entry / SL / TP are always the Worker's stored values, never recomputed.
+  (3) Charts are 48 one-minute candles and fall back to calling
+  GeckoTerminal directly from the browser when the Worker's `/api/ohlcv`
+  is rate-limited (HTTP 429 from the Worker's egress IP); pair addresses
+  for pump.fun positions are resolved from the mint. (4) Equity is one
+  number everywhere: the header shows the same live-price equity as the
+  wallet hero (Worker equity is only the fallback). (5) The 10s live loop
+  has a 6s fetch timeout and backs off 30s on a 429, and the copy now
+  says "account refreshes every 30s · live prices every 10s" with the
+  stale reason shown. (6) The header pill shows "LIVE · prices direct"
+  when the browser live engine is fetching fine, even while Worker-side
+  feeds are down — the live engine is listed as a source in the tooltip.
 - **Backend:** Cloudflare Worker (`snipe-spirit-api`) + D1
   (`snipe-spirit-db`), cron every 1 minute running the SL/TP engine +
   auto-buy, plus a **SniperRoom Durable Object** for pump.fun.
