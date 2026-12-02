@@ -1,18 +1,20 @@
-# Snipe Spirit on Cloudflare — v4 "Aurora"
+# Snipe Spirit on Cloudflare — v5 "Matrix"
 
-Snipe Spirit v4, hosted on Cloudflare: a **paper / live mode switch** for the
-same engine that runs locally in `../src`, now with an **Aurora** redesign and
-a **pump.fun instant sniper**.
+Snipe Spirit v5, hosted on Cloudflare: a **paper / live mode switch** for the
+same engine that runs locally in `../src`, now with the **original Matrix
+terminal look** and a **pump.fun instant sniper**.
 
 - **Frontend:** Vite + React + TS + Tailwind on Cloudflare Pages
-  (`snipe-spirit`). Aurora theme: deep space navy/indigo `#070B1A`,
-  violet `#7C6CFF` → cyan `#22D3EE` gradient, glassmorphism cards,
-  mint success, rose danger. **No Binance yellow anywhere.**
+  (`snipe-spirit`). Matrix theme, exactly like the original March 2026
+  dashboard: pure black `#000000`, neon green `#00ff41`, yellow `#ffea00`,
+  red `#ff2a2a`, blue `#00aaff`, Share Tech Mono, ALL CAPS, zero
+  border-radius, matrix rain canvas, top tab navigation. **No gradients,
+  no glass, no rounded corners.**
 - **Backend:** Cloudflare Worker (`snipe-spirit-api`) + D1
   (`snipe-spirit-db`), cron every 1 minute running the SL/TP engine +
   auto-buy, plus a **SniperRoom Durable Object** for pump.fun.
 - **Mode switch:** Home and Settings show a big mode badge —
-  **● PAPER (mint)** or **● LIVE (rose)**. Switching to live requires
+  **● PAPER (green)** or **● LIVE (red)**. Switching to live requires
   (a) the Worker secrets configured, (b) `confirm: true` and
   `iUnderstandRisk: true`, (c) kill switch off. Otherwise the API returns
   400 with a `missing` list. Switching back to paper is one tap, no
