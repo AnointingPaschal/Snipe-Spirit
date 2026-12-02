@@ -10,6 +10,7 @@ export default {
         yellow: '#D97706',
         red: '#DC2626',
         blue: '#2563EB',
+        navy: '#142B4A', // Stelix-style primary — active tab pill, wallet accents.
         panel: '#F1F5F9',
         panelhead: '#F8FAFC',
         line: '#E5E7EB',
