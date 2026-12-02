@@ -745,7 +745,10 @@ async function runTick(env: Env): Promise<{ checked: number; actions: string[] }
         await setBalance(env, balance + out.proceeds);
       }
       if (action.kind === 'TP1') {
-        await updatePosition(env, p.id, { qty: p.qty - out.sellQty, tp1_done: 1 });
+        // Selling half the qty also halves the cost still in the trade —
+        // amount_usd must stay the REMAINING cost basis, or every later
+        // exit and P&L for this position is understated by the sold half.
+        await updatePosition(env, p.id, { qty: p.qty - out.sellQty, amount_usd: p.amount_usd * (1 - action.sellPct / 100), tp1_done: 1 });
       } else {
         await updatePosition(env, p.id, { status: 'closed', qty: 0 });
       }
@@ -1030,9 +1033,14 @@ export default {
         ]);
         const enriched = await Promise.all(positions.map(async (p) => {
           const last = await livePrice(p);
-          return { ...p, last_price: last, pnl_usd: last ? last * p.qty - p.amount_usd : null };
+          // Cost basis is entry price × REMAINING qty — not amount_usd, which
+          // is the original amount and stops tracking the position after a
+          // partial TP1 sell halves the qty (CURL: $1 in, half sold at TP1,
+          // $0.50 of cost left — value − $1 would understate the return).
+          const cost = p.entry_price * p.qty;
+          return { ...p, last_price: last, pnl_usd: last ? last * p.qty - cost : null };
         }));
-        const openValue = enriched.reduce((s, p) => s + (p.last_price ? p.last_price * p.qty : p.amount_usd), 0);
+        const openValue = enriched.reduce((s, p) => s + (p.last_price ? p.last_price * p.qty : p.entry_price * p.qty), 0);
         const realized = trades.reduce((s, t) => s + (t.pnl ?? 0), 0);
         const live = isLive(settings);
         let liveBalances: { sol: number | null; usdt: number | null } | null = null;
@@ -1065,6 +1073,18 @@ export default {
       if (path === '/api/analytics') {
         const trades = await getTrades(env, 500);
         return json({ ok: true, ...computeAnalytics(trades) });
+      }
+
+      if (path === '/api/activity') {
+        // The Activity tab's own feed: trade history (newest first) plus
+        // the sniper's buy/failure events from its log, so the tab never
+        // depends on an endpoint that does not exist.
+        const limit = Math.min(Math.max(num(url.searchParams.get('limit'), 100), 1), 200);
+        const trades = await getTrades(env, limit);
+        const sniper = env.SNIPE_DB
+          ? (await env.SNIPE_DB.prepare("SELECT * FROM sniper_log WHERE event IN ('BOUGHT','FAILED','QUEUED_LIVE') ORDER BY id DESC LIMIT 20").all()).results || []
+          : [];
+        return json({ ok: true, trades, sniper, totalTrades: trades.length });
       }
 
       if (path === '/api/watchlist' && req.method === 'GET') {
@@ -1269,7 +1289,11 @@ export default {
       if (path === '/api/ohlcv') {
         const addr = url.searchParams.get('address') || '';
         if (!addr) return err('address required');
-        const d = await fetchJson(`https://api.geckoterminal.com/api/v2/networks/solana/pools/${addr}/ohlcv/hour?aggregate=1&limit=48`);
+        // Minute candles: hourly gives a 2-hour-old token only ~2 points —
+        // 48 one-minute candles is a real chart. GeckoTerminal rate-limits
+        // the Worker's egress IP (HTTP 429); the app falls back to calling
+        // this same endpoint directly from the user's device.
+        const d = await fetchJson(`https://api.geckoterminal.com/api/v2/networks/solana/pools/${addr}/ohlcv/minute?aggregate=1&limit=48`);
         const closes = (d?.data?.attributes?.ohlcv_list || []).map((c: any) => num(c[4]));
         return json({ ok: true, closes });
       }
@@ -1321,7 +1345,7 @@ export default {
           }
           const remaining = p.qty - sellQty;
           if (remaining <= 0.00000001) await updatePosition(env, p.id, { status: 'closed', qty: 0 });
-          else await updatePosition(env, p.id, { qty: remaining });
+          else await updatePosition(env, p.id, { qty: remaining, amount_usd: p.amount_usd * (1 - pct) });
           await addTrade(env, { symbol: p.symbol, side: `SELL (${live ? 'LIVE' : 'PAPER'})`, price, qty: sellQty, amount_usd: proceeds, pnl: proceeds - cost, note });
           return json({ ok: true, price, proceeds, pnl: proceeds - cost, live });
         } catch (e: any) {
@@ -1386,7 +1410,7 @@ export default {
       }
 
       if (path === '/' || path === '/api') {
-        return json({ ok: true, name: 'Snipe Spirit (Cloudflare)', version: '4.0.0', endpoints: ['/api/health', '/api/state', '/api/scanner/solana', '/api/scanner/alpha', '/api/buy', '/api/sell', '/api/close', '/api/tick', '/api/mode', '/api/settings', '/api/killswitch', '/api/reset', '/api/analytics', '/api/watchlist', '/api/safety', '/api/sniper/feed', '/api/sniper/log', '/api/sniper/settings', '/api/sniper/test'] });
+        return json({ ok: true, name: 'Snipe Spirit (Cloudflare)', version: '4.0.0', endpoints: ['/api/health', '/api/state', '/api/scanner/solana', '/api/scanner/alpha', '/api/buy', '/api/sell', '/api/close', '/api/tick', '/api/mode', '/api/settings', '/api/killswitch', '/api/reset', '/api/analytics', '/api/activity', '/api/watchlist', '/api/safety', '/api/sniper/feed', '/api/sniper/log', '/api/sniper/settings', '/api/sniper/test'] });
       }
       return err('Not found', 404);
     } catch (e: any) {
