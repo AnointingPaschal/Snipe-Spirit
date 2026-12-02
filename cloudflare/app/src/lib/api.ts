@@ -74,13 +74,32 @@ export async function dexSearchDirect(q: string) {
 export const fmtUsd = (n: number, digits = 2) =>
   '$' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 
+// Subscript digits for the Stelix-style tiny-price format: $0.0₇6399.
+const SUB_DIGITS = ['₀', '₁', '₂', '₃', '₄', '₅', '₆', '₇', '₈', '₉'];
+const subDigits = (n: number) => String(n).split('').map((d) => SUB_DIGITS[Number(d)] ?? '').join('');
+
+/** Token price with significant digits — a nonzero price is NEVER shown as "$0".
+ *  Tiny prices use the Stelix subscript-zero format, e.g. 2.1e-12 → $0.0₁₁21
+ *  (11 zeros after the decimal point, then the significant digits). */
 export const fmtPrice = (n: number) => {
   if (!n || Number.isNaN(n)) return '—';
   if (n >= 1000) return fmtUsd(n, 2);
   if (n >= 1) return fmtUsd(n, 2);
   if (n >= 0.01) return fmtUsd(n, 4);
-  return '$' + n.toFixed(8).replace(/0+$/, '').replace(/\.$/, '');
+  if (n >= 0.0001) return '$' + n.toFixed(8).replace(/0+$/, '').replace(/\.$/, '');
+  // Tiny: count the zeros after the decimal point before the first significant
+  // digit, show that count as a subscript, then up to 4 significant digits.
+  const [mant, eStr] = n.toExponential().split('e');
+  const exp = parseInt(eStr, 10);
+  const zeros = -exp - 1;
+  const digits = mant.replace('.', '').replace(/0+$/, '').slice(0, 4) || '0';
+  return `$0.0${subDigits(zeros)}${digits}`;
 };
+
+/** Truncated mint address, e.g. "FENk…Hyz9" — copycat tokens share a name/symbol
+ *  but never a mint, so this is what makes them visibly distinct. */
+export const truncateMint = (mint?: string | null) =>
+  mint && mint.length > 8 ? `${mint.slice(0, 4)}…${mint.slice(-4)}` : (mint || '—');
 
 export const fmtCompact = (n: number) => {
   if (!n) return '—';
