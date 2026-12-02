@@ -55,7 +55,13 @@ export const api = {
     return req(`/api/safety?${q}`);
   },
   sniperFeed: () => req('/api/sniper/feed'),
-  sniperLog: () => req('/api/sniper/log'),
+  sniperLog: (params?: { event?: string; limit?: number }) => {
+    const q = new URLSearchParams();
+    if (params?.event && params.event !== 'ALL') q.set('event', params.event);
+    if (params?.limit) q.set('limit', String(params.limit));
+    const s = q.toString();
+    return req(s ? `/api/sniper/log?${s}` : '/api/sniper/log');
+  },
   sniperSettings: () => req('/api/sniper/settings'),
   saveSniperSettings: (patch: object) => req('/api/sniper/settings', { method: 'POST', body: JSON.stringify(patch) }),
   sniperTest: (body: Record<string, unknown> = {}) => req('/api/sniper/test', { method: 'POST', body: JSON.stringify(body) }),
