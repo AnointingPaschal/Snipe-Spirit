@@ -321,6 +321,19 @@ export default function App() {
   }, []);
   useEffect(() => { if (tab === 'activity') loadActivity(); }, [tab, loadActivity]);
 
+  // Activity rows: merge the /api/activity feed with the trades already in
+  // /api/state (newest first, deduped by id). A short or partial activity
+  // response must never shrink the list below what state already knows —
+  // the /api/activity limit bug once replaced the full list with a single
+  // row while the user was scrolling.
+  const activityRows = useMemo(() => {
+    const byId = new Map<number, Trade>();
+    for (const t of [...(activityTrades ?? []), ...(state?.trades ?? [])]) {
+      if (t && typeof t.id === 'number') byId.set(t.id, t);
+    }
+    return [...byId.values()].sort((a, b) => b.id - a.id);
+  }, [activityTrades, state]);
+
   const loadWatchlist = useCallback(async () => {
     setWatchLoading(true);
     try { const d = await api.watchlist(); setWatchlist(d?.items || []); } catch { /* keep old list */ }
@@ -625,7 +638,7 @@ export default function App() {
               liveQuotes={liveQuotes} liveAgeSec={liveAgeSec} liveStale={liveStale} onOpenPosition={setDetailPosition} />
           )}
           {!loading && tab === 'activity' && state && (
-            <ActivityTab trades={activityTrades ?? state.trades} analytics={analytics}
+            <ActivityTab trades={activityRows} analytics={analytics}
               sniperEvents={activitySniper} activityError={activityError} onRetryActivity={loadActivity} />
           )}
           {!loading && tab === 'settings' && state && (
@@ -870,13 +883,7 @@ function HomeTab({ state, analytics, equitySeries, killOn, onToggleKill, onGo, i
 
       <section className="span-2">
         <div className="mb-2 flex items-center justify-between gap-2">
-          <p className="flex items-center gap-2 text-sm font-black">
-            Assets
-            <span className={`flex items-center gap-1 text-[11px] font-bold ${liveStale ? 'text-yellow' : 'text-green'}`}>
-              <span className={`h-2 w-2 rounded-full ${liveStale ? 'bg-yellow' : 'animate-pulseDot bg-green'}`} />
-              {liveAgeSec === null ? 'Connecting…' : liveStale ? `Stale · ${liveAgeSec}s ago` : `Live · ${liveAgeSec}s ago`}
-            </span>
-          </p>
+          <p className="text-sm font-black">Assets</p>
           <button onClick={() => onGo('positions')} className="text-xs font-bold text-blue">View all →</button>
         </div>
         {state.positions.length === 0 ? (
