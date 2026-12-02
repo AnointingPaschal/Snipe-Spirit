@@ -1,21 +1,24 @@
-# Snipe Spirit on Cloudflare
+# Snipe Spirit on Cloudflare — v4 "Aurora"
 
-Snipe Spirit v3, hosted on Cloudflare: a **paper / live mode switch** for the
-same engine that runs locally in `../src`.
+Snipe Spirit v4, hosted on Cloudflare: a **paper / live mode switch** for the
+same engine that runs locally in `../src`, now with an **Aurora** redesign and
+a **pump.fun instant sniper**.
 
 - **Frontend:** Vite + React + TS + Tailwind on Cloudflare Pages
-  (`snipe-spirit`), black `#0B0E11`, white cards, Binance yellow `#F0B90B`.
+  (`snipe-spirit`). Aurora theme: deep space navy/indigo `#070B1A`,
+  violet `#7C6CFF` → cyan `#22D3EE` gradient, glassmorphism cards,
+  mint success, rose danger. **No Binance yellow anywhere.**
 - **Backend:** Cloudflare Worker (`snipe-spirit-api`) + D1
   (`snipe-spirit-db`), cron every 1 minute running the SL/TP engine +
-  auto-buy.
-- **Mode switch (the point of this folder):** Home and Settings show a big
-  mode badge — **● PAPER (green)** or **● LIVE (red)**. Switching to live
-  requires (a) the Worker secrets configured, (b) `confirm: true` and
+  auto-buy, plus a **SniperRoom Durable Object** for pump.fun.
+- **Mode switch:** Home and Settings show a big mode badge —
+  **● PAPER (mint)** or **● LIVE (rose)**. Switching to live requires
+  (a) the Worker secrets configured, (b) `confirm: true` and
   `iUnderstandRisk: true`, (c) kill switch off. Otherwise the API returns
-  400 with a `missing` list explaining exactly what is missing. Switching
-  back to paper is one tap, no confirmation — new live buys stop
-  immediately, and open live positions keep exiting for real (a live
-  position is never trapped by flipping back to paper).
+  400 with a `missing` list. Switching back to paper is one tap, no
+  confirmation — new live buys stop immediately, and open live positions
+  keep exiting for real (a live position is never trapped by flipping
+  back to paper).
 
 ## Engine rules (ported from `../src`)
 
@@ -37,20 +40,89 @@ One adaptation from the local bot: brain signals with missing data are
 skipped (weight 0) instead of scored −50 — a missing field is not evidence
 against a token. Same weights and thresholds otherwise.
 
+## pump.fun instant sniper (headline feature)
+
+Architecture:
+
+- **SniperRoom Durable Object** (`worker/src/sniper-room.ts`, one global
+  instance) holds a WebSocket to PumpPortal's public data feed
+  (`wss://pumpportal.fun/api/data`, `subscribeNewToken`) for near-instant
+  new-token events.
+- **Fallback poll:** a DO alarm every 15s polls pump.fun's public
+  newest-coins endpoint
+  (`https://frontend-api-v3.pump.fun/coins?sort=created_timestamp&order=DESC`)
+  — note: the v1 `frontend-api.pump.fun` host is Cloudflare-blocked from
+  some networks (HTTP 1016); the v3 host works. If the WS drops, the poll
+  takes over.
+- **Honest latency:** every feed row and log entry records its detection
+  path (`ws` = same-second, `poll` = ~15s). The UI shows a
+  "LIVE WS — same-second detection" pill only when the WS is actually
+  connected, otherwise "POLL FALLBACK — ~15s detection". Never claim
+  "instant" when the fallback ran. The 1-minute cron only handles exits
+  and queued live snipes.
+- **Filters on detection:** max entry market cap, min liquidity,
+  slippage cap, plus cooldown between snipes and a max-snipes-per-hour
+  cap. Every decision is logged with its reason
+  (DETECTED → FILTERED / SKIPPED → BOUGHT / QUEUED_LIVE / FAILED).
+- **Paper first:** when the sniper is on and a token passes, the DO buys
+  it against the virtual D1 balance with the same staged exits
+  (SL/TP1/TP2). **Live snipes are never executed by the DO** — they are
+  queued in D1 (`sniper_pending`) and executed by the main Worker's cron
+  tick through the existing Jupiter live path, under the live caps.
+- **Safety:** sniper defaults OFF in paper and in live; sniper buy size
+  defaults to the paper trade size ($1) / live cap ($5); the kill switch
+  and daily-loss limit stop the sniper too; a mint is never sniped twice
+  (dedupe by mint in D1).
+- **Proving it:** `POST /api/sniper/test` forces one detection cycle
+  through the fallback poll path (no waiting for a WS event). With
+  `{"forceBuy": true}` it also buys the newest just-listed pump token
+  in paper, respecting kill switch / limits / dedupe.
+
+Sniper routes: `GET /api/sniper/feed`, `GET /api/sniper/log`,
+`GET/POST /api/sniper/settings`, `POST /api/sniper/test`.
+
+## More advanced features (v4)
+
+- **Equity curve + P&L analytics** (`GET /api/analytics`): win rate,
+  avg win/loss, best/worst trade, profit factor, total P&L, equity curve
+  built from closed-trade P&L — shown on Home and Activity.
+- **Watchlist** (`GET/POST/DELETE /api/watchlist`): add/remove any
+  scanned token, persisted in D1, with live prices on refresh; shown in
+  the Scanner tab, tap a row to open its detail sheet.
+- **Token detail sheet:** price chart (klines for Alpha, OHLCV for
+  Solana pairs), safety panel (`GET /api/safety` — liquidity, pair age,
+  24h activity, 24h move, mint + freeze authority from Solana RPC),
+  Buy/Sell wired to the real endpoints, Watch button.
+- **Activity filters:** all / buys / sells / auto / manual, plus a
+  per-token filter.
+- **Sparklines** on scanner rows (real OHLCV, first 12 rows) and an
+  equity curve on Home; skeleton loading states; honest empty/error
+  states (never a blank screen).
+- **Auto-refresh with visible "last updated" time** on Home; manual
+  refresh buttons on Home, Scanner and Sniper that actually refetch.
+- Token logos hide on error (never a broken-image icon).
+- Existing Alpha + Solana scanners, positions with SL→TP2 progress,
+  settings (all risk values editable + saved), reset paper account
+  (paper only, blocked while a live position is open) all kept working.
+
 ## Going live (user action — secrets never go in chat or code)
 
 In the Cloudflare dashboard, Worker `snipe-spirit-api` → Settings →
 Variables → Secrets, add:
 
 - `SOLANA_PRIVATE_KEY` — Solana wallet key (base58 or JSON array) for
-  Jupiter swaps. Required for any live trading.
+  Jupiter swaps. Required for any live trading, **including live
+  sniping**.
 - `BINANCE_API_KEY` + `BINANCE_API_SECRET` — Binance Spot keys, **spot
   trading only, withdrawals OFF**. Required only for live Alpha trades.
 
 Then open the app, tap the mode badge, tick both confirmations, and switch
-to LIVE. Run a tiny trade first ($1–5). Risks, stated plainly: degen
-tokens can rug or lose liquidity in seconds; a stop-loss cannot always
-save a trade; slippage and failed quotes happen.
+to LIVE. Turn the sniper on from the Sniper tab if you want live snipes
+(it defaults OFF even in live mode). Run a tiny trade first ($1–5).
+Risks, stated plainly: degen tokens can rug or lose liquidity in seconds;
+a stop-loss cannot always save a trade; slippage and failed quotes happen;
+pump.fun snipes are the riskiest trades in the app — most new tokens go
+to zero within minutes.
 
 ## Layout
 
@@ -58,9 +130,11 @@ save a trade; slippage and failed quotes happen.
 cloudflare/
   app/                  Vite + React frontend (Pages: snipe-spirit)
   worker/
-    src/index.ts        Worker: API + engine + live execution
-    wrangler.toml       Worker config (D1 binding SNIPE_DB, cron 1 min)
+    src/index.ts        Worker: API + engine + live execution + sniper routes
+    src/sniper-room.ts  SniperRoom Durable Object (PumpPortal WS + 15s poll)
+    wrangler.toml       Worker config (D1 binding SNIPE_DB, DO binding SNIPER_ROOM, cron 1 min)
     migrations/0001_init.sql   D1 schema (also created at runtime)
+    migrations/0002_sniper.sql D1 sniper/watchlist schema
   deploy_pages.py       Pages direct-upload deploy (5-step protocol)
   README.md             this file
 ```
@@ -69,8 +143,7 @@ cloudflare/
 
 ```sh
 # 1. D1 + Worker (from cloudflare/worker)
-python3 ~/workspace/custom-connectors/custom.cloudflare-wrangler/bin/run-wrangler.py d1 create snipe-spirit-db
-# paste the database id into wrangler.toml, then:
+python3 ~/workspace/custom-connectors/custom.cloudflare-wrangler/bin/run-wrangler.py d1 migrations apply snipe-spirit-db
 python3 ~/workspace/custom-connectors/custom.cloudflare-wrangler/bin/run-wrangler.py deploy
 
 # 2. Frontend (from cloudflare/app)
@@ -94,6 +167,9 @@ use it.
 curl https://snipe-spirit.pages.dev/                                   # 200
 curl https://snipe-spirit-api.<account>.workers.dev/api/health          # ok, mode paper
 curl https://snipe-spirit-api.<account>.workers.dev/api/state           # mode paper, balance 10000
+curl https://snipe-spirit-api.<account>.workers.dev/api/sniper/feed     # just-created pump.fun tokens
+curl -X POST https://snipe-spirit-api.<account>.workers.dev/api/sniper/test \
+  -H 'Content-Type: application/json' -d '{"forceBuy":true}'           # forced poll + paper snipe buy
 # Mode gate (no secrets configured — must be refused):
 curl -X POST https://snipe-spirit-api.<account>.workers.dev/api/mode \
   -H 'Content-Type: application/json' \
