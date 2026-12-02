@@ -119,7 +119,16 @@ const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
 const err = (message: string, status = 400) => json({ ok: false, error: message }, status);
 const nowIso = () => new Date().toISOString();
-const num = (v: unknown, d = 0) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
+const num = (v: unknown, d = 0) => {
+  // A missing value (null / undefined / '') must use the default: Number(null)
+  // is 0, which silently turned defaults into 0 — /api/activity's limit
+  // default 100 became LIMIT 1 (the Activity list collapsed to one row),
+  // and the scanner's minLiq/minFdv defaults 5000/10000 became 0.
+  // An explicit 0 still means 0.
+  if (v === null || v === undefined || v === '') return d;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : d;
+};
 const isLive = (s: Record<string, string>) => s.mode === 'live';
 
 async function fetchJson(url: string, init?: RequestInit, timeoutMs = 9000): Promise<any> {
