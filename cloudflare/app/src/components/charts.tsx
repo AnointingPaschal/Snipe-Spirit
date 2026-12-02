@@ -1,6 +1,6 @@
 import { useId } from 'react';
 
-const GRADIENT_ID = 'auroraSpark';
+// Matrix terminal charts — solid neon green (up) / red (down), square corners.
 
 export function Sparkline({ data, width = 320, height = 64 }: { data: number[]; width?: number; height?: number }) {
   const id = useId();
@@ -11,22 +11,18 @@ export function Sparkline({ data, width = 320, height = 64 }: { data: number[]; 
   const stepX = width / (data.length - 1);
   const pts = data.map((v, i) => `${(i * stepX).toFixed(1)},${(height - 4 - ((v - min) / range) * (height - 8)).toFixed(1)}`).join(' ');
   const up = data[data.length - 1] >= data[0];
-  const gid = `${GRADIENT_ID}-${id}`;
+  const gid = `matrix-spark-${id}`;
   const area = `${pts} ${width},${height} 0,${height}`;
   return (
     <svg width="100%" height={height} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden>
       <defs>
-        <linearGradient id={gid} x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stopColor="#7C6CFF" />
-          <stop offset="100%" stopColor="#22D3EE" />
-        </linearGradient>
-        <linearGradient id={`${gid}-fill`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={up ? '#7C6CFF' : '#FB7185'} stopOpacity="0.35" />
-          <stop offset="100%" stopColor={up ? '#7C6CFF' : '#FB7185'} stopOpacity="0" />
+        <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={up ? '#00ff41' : '#ff2a2a'} stopOpacity="0.25" />
+          <stop offset="100%" stopColor={up ? '#00ff41' : '#ff2a2a'} stopOpacity="0" />
         </linearGradient>
       </defs>
-      <polygon points={area} fill={`url(#${gid}-fill)`} />
-      <polyline points={pts} fill="none" stroke={up ? `url(#${gid})` : '#FB7185'} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+      <polygon points={area} fill={`url(#${gid})`} />
+      <polyline points={pts} fill="none" stroke={up ? '#00ff41' : '#ff2a2a'} strokeWidth="2" strokeLinejoin="miter" strokeLinecap="square" />
     </svg>
   );
 }
@@ -36,7 +32,7 @@ export function EquityCurve({ data, height = 120 }: { data: number[]; height?: n
   const width = 640;
   if (!data || data.length < 2) {
     return (
-      <div className="flex items-center justify-center rounded-2xl bg-white/[0.03] text-xs text-muted" style={{ height }}>
+      <div className="flex items-center justify-center border border-line bg-black text-xs text-muted" style={{ height }}>
         Not enough closed trades yet — the equity curve grows as trades close.
       </div>
     );
@@ -52,18 +48,14 @@ export function EquityCurve({ data, height = 120 }: { data: number[]; height?: n
   return (
     <svg width="100%" height={height} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden>
       <defs>
-        <linearGradient id={gid} x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stopColor="#7C6CFF" />
-          <stop offset="100%" stopColor="#22D3EE" />
-        </linearGradient>
-        <linearGradient id={`${gid}-fill`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#7C6CFF" stopOpacity="0.4" />
-          <stop offset="100%" stopColor="#22D3EE" stopOpacity="0.02" />
+        <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={up ? '#00ff41' : '#ff2a2a'} stopOpacity="0.3" />
+          <stop offset="100%" stopColor={up ? '#00ff41' : '#ff2a2a'} stopOpacity="0" />
         </linearGradient>
       </defs>
-      <polygon points={area} fill={up ? `url(#${gid}-fill)` : 'rgba(251,113,133,0.12)'} />
-      <polyline points={pts} fill="none" stroke={up ? `url(#${gid})` : '#FB7185'} strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
-      <circle cx={width} cy={Number(pts.split(' ').pop()?.split(',')[1] || 0)} r="4" fill="#22D3EE" />
+      <polygon points={area} fill={`url(#${gid})`} />
+      <polyline points={pts} fill="none" stroke={up ? '#00ff41' : '#ff2a2a'} strokeWidth="2.5" strokeLinejoin="miter" strokeLinecap="square" />
+      <rect x={width - 4} y={Number(pts.split(' ').pop()?.split(',')[1] || 0) - 4} width="8" height="8" fill={up ? '#00ff41' : '#ff2a2a'} />
     </svg>
   );
 }
@@ -71,12 +63,12 @@ export function EquityCurve({ data, height = 120 }: { data: number[]; height?: n
 export function ProgressBar({ value, tone }: { value: number; tone?: string }) {
   const v = Math.max(0, Math.min(100, value));
   return (
-    <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
+    <div className="ds-bar-wrap">
       <div
-        className="h-full rounded-full transition-all"
+        className="ds-bar-green"
         style={{
           width: `${v}%`,
-          background: tone === 'loss' ? 'linear-gradient(90deg,#FB7185,#F43F5E)' : 'linear-gradient(90deg,#7C6CFF,#22D3EE)',
+          background: tone === 'loss' ? '#ff2a2a' : '#00ff41',
         }}
       />
     </div>
