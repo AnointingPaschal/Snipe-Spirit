@@ -30,6 +30,7 @@
 
 import { Connection, Keypair, PublicKey, VersionedTransaction } from '@solana/web3.js';
 import bs58 from 'bs58';
+import { checkExitPrice, curvePriceUsd } from './pricing';
 
 export { SniperRoom } from './sniper-room';
 
@@ -47,6 +48,9 @@ const SOL_MINT = 'So11111111111111111111111111111111111111112';
 const JUP_QUOTE = 'https://quote-api.jup.ag/v6/quote';
 const JUP_SWAP = 'https://quote-api.jup.ag/v6/swap';
 const BINANCE_REST = 'https://api.binance.com';
+// Pump.fun program — the bonding-curve PDA for a mint is
+// findProgramAddress(["bonding-curve", mint], PUMP_PROGRAM_ID).
+const PUMP_PROGRAM_ID = '6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P';
 
 // ---------------------------------------------------------------------------
 // Defaults (seeded into D1 settings on first run) — Snipe Spirit v2/v3 values
@@ -82,6 +86,9 @@ interface Position {
   source: string; entry_price: number; qty: number; amount_usd: number;
   sl_price: number; tp1_price: number; tp2_price: number; tp1_done: number;
   status: string; created_at: string; last_price?: number | null;
+  // Which source priced the entry ('curve' | 'dexscreener' | 'mcap' |
+  // 'portal' | 'alpha' | 'live'). The exit engine prefers the SAME source.
+  entry_price_source?: string | null;
   alpha_symbol?: string | null; pair_address?: string | null;
   base_qty?: number | null; spot_symbol?: string | null;
   score?: number | null; reasoning?: string | null;
@@ -146,6 +153,16 @@ async function ensureSchema(env: Env) {
     'CREATE TABLE IF NOT EXISTS watchlist (mint TEXT PRIMARY KEY, symbol TEXT, name TEXT, chain TEXT, source TEXT, pair_address TEXT, alpha_symbol TEXT, icon_url TEXT, added_at TEXT)',
   ];
   for (const sql of stmts) await env.SNIPE_DB.exec(sql);
+  // Price-guard columns (2026-12-02, yellbag): last known SANE live price per
+  // position (manual-close fallback — never the entry price while a real
+  // quote was seen) and which source priced the entry (exit prefers the
+  // same source). ALTER throws when the column already exists — ignore it.
+  for (const sql of [
+    'ALTER TABLE positions ADD COLUMN last_price REAL',
+    'ALTER TABLE positions ADD COLUMN entry_price_source TEXT',
+  ]) {
+    try { await env.SNIPE_DB.exec(sql); } catch { /* column already exists */ }
+  }
   for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) {
     await env.SNIPE_DB.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)').bind(k, v).run();
   }
@@ -194,9 +211,12 @@ async function addTrade(env: Env, t: Omit<Trade, 'id' | 'created_at'>) {
 }
 async function insertPosition(env: Env, p: Omit<Position, 'id' | 'status' | 'created_at' | 'tp1_done'>): Promise<number> {
   if (!env.SNIPE_DB) { const id = mem.nextPos++; mem.positions.push({ id, status: 'open', tp1_done: 0, created_at: nowIso(), ...p }); return id; }
+  // last_price starts at the entry price: the entry IS the last known price
+  // until the engine sees a live quote.
+  const lastPrice = p.last_price ?? p.entry_price;
   const r = await env.SNIPE_DB.prepare(
-    'INSERT INTO positions (symbol, name, mint, chain, source, entry_price, qty, amount_usd, sl_price, tp1_price, tp2_price, tp1_done, status, created_at, alpha_symbol, pair_address, base_qty, spot_symbol, score, reasoning, live) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-  ).bind(p.symbol, p.name, p.mint, p.chain, p.source, p.entry_price, p.qty, p.amount_usd, p.sl_price, p.tp1_price, p.tp2_price, 'open', nowIso(), p.alpha_symbol ?? null, p.pair_address ?? null, p.base_qty ?? null, p.spot_symbol ?? null, p.score ?? null, p.reasoning ?? null, p.live ?? 0).run();
+    'INSERT INTO positions (symbol, name, mint, chain, source, entry_price, qty, amount_usd, sl_price, tp1_price, tp2_price, tp1_done, status, created_at, alpha_symbol, pair_address, base_qty, spot_symbol, score, reasoning, live, last_price, entry_price_source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).bind(p.symbol, p.name, p.mint, p.chain, p.source, p.entry_price, p.qty, p.amount_usd, p.sl_price, p.tp1_price, p.tp2_price, 'open', nowIso(), p.alpha_symbol ?? null, p.pair_address ?? null, p.base_qty ?? null, p.spot_symbol ?? null, p.score ?? null, p.reasoning ?? null, p.live ?? 0, lastPrice, p.entry_price_source ?? null).run();
   return Number((r.meta as any)?.last_row_id || 0);
 }
 async function updatePosition(env: Env, id: number, patch: Partial<Position>) {
@@ -354,8 +374,51 @@ async function priceAlpha(alphaSymbol: string | null | undefined): Promise<numbe
     return t?.lastPrice ? num(t.lastPrice, 0) || null : null;
   } catch { return null; }
 }
-async function livePrice(p: Position): Promise<number | null> {
+/** Bonding-curve price for a pump.fun mint, read ON-CHAIN from the curve PDA.
+ *  This is the SAME source that priced the sniper's entry (the DO computes
+ *  the entry from the curve's virtual reserves), so an exit at this price is
+ *  comparable to the entry. Verified 2026-12-02: curve vs DexScreener agree
+ *  to ~0.1% when both are live (JOKEBEAR $2.0247e-06 vs $2.023e-06, yellbag
+ *  $1.586e-07 vs $1.585e-07). Returns null when the curve is gone
+ *  (graduated — `complete`, the curve is frozen and the token trades on a
+ *  DEX pair), unreadable, or RPC fails — the caller falls back to DexScreener.
+ *  Layout: 8-byte discriminator, u64 virtualTokenReserves @8, u64
+ *  virtualSolReserves @16, ..., bool complete @48. */
+async function pumpCurvePrice(env: Env, mint: string): Promise<number | null> {
+  try {
+    const conn = solConnection(env);
+    const [curvePda] = PublicKey.findProgramAddressSync(
+      [new TextEncoder().encode('bonding-curve'), new PublicKey(mint).toBytes()],
+      new PublicKey(PUMP_PROGRAM_ID),
+    );
+    const info = await Promise.race([
+      conn.getAccountInfo(curvePda),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000)),
+    ]);
+    if (!info || !info.data || info.data.length < 49) return null;
+    const bytes = info.data as unknown as Uint8Array;
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    if (view.getUint8(48) !== 0) return null; // graduated — curve frozen
+    const vtok = view.getBigUint64(8, true);
+    const vsol = view.getBigUint64(16, true);
+    if (vtok <= 0n || vsol <= 0n) return null;
+    const sol = await solPriceUsd();
+    return curvePriceUsd(vsol, vtok, sol);
+  } catch { return null; }
+}
+async function livePrice(env: Env, p: Position): Promise<number | null> {
   if (p.source === 'alpha') return priceAlpha(p.alpha_symbol);
+  if (p.source === 'pumpfun') {
+    // Exit at the SAME source that priced the entry when the entry was
+    // curve-priced (the usual sniper case). If the entry was priced from
+    // DexScreener (enrichment fallback) or the curve is gone/unreadable,
+    // use the DexScreener pair price — the guard still applies either way.
+    if (p.entry_price_source !== 'dexscreener') {
+      const curve = await pumpCurvePrice(env, p.mint);
+      if (curve && curve > 0) return curve;
+    }
+    return priceSolana(p.mint, p.pair_address);
+  }
   return priceSolana(p.mint, p.pair_address);
 }
 async function solPriceUsd(): Promise<number> {
@@ -733,8 +796,24 @@ async function runTick(env: Env): Promise<{ checked: number; actions: string[] }
 
   // 1) Exits — SL/TP1/TP2 on every open position.
   for (const p of open) {
-    const price = await livePrice(p);
+    const price = await livePrice(env, p);
     if (!price) { actions.push(`${p.symbol}: no live price — skipped`); continue; }
+    // EXIT-PRICE SANITY GUARD (yellbag 2026-12-02: entry $2.4e-12, exit
+    // $1.06e-06 — a 439,000× quote booked +$439,547 of fantasy paper).
+    // A quote >100× or <1/100× the entry is a bad quote, not a trade:
+    // never execute on it, never store it as the last known price. The
+    // position stays open and the engine retries on the next tick.
+    // Normal exits (SL 0.8×, TP1 2×, TP2 4×) are far inside the guard.
+    // This also protects LIVE exits — a wild Jupiter/Binance quote must
+    // never trigger a real-money swap.
+    const chk = checkExitPrice(p.entry_price, price);
+    if (!chk.ok) {
+      actions.push(`${p.symbol}: PRICE_MISMATCH — live $${price} vs entry $${p.entry_price} (${chk.reason}) — exit skipped, position kept open`);
+      await sniperLog(env, p.mint, p.symbol, 'PRICE_MISMATCH', `Exit price $${price} vs entry $${p.entry_price} — ${chk.reason}. No exit executed; will retry next tick.`, p.source);
+      continue;
+    }
+    // Sane quote: remember it — manual closes use it when no fresh quote exists.
+    await updatePosition(env, p.id, { last_price: price });
     const pnlPct = p.entry_price > 0 ? ((price - p.entry_price) / p.entry_price) * 100 : 0;
     const action = decideExit(pnlPct, p.tp1_done === 1, exitCfg);
     if (action.kind === 'NONE') continue;
@@ -812,6 +891,7 @@ async function runTick(env: Env): Promise<{ checked: number; actions: string[] }
         tp2_price: entry * (1 + num(settings.tp2_pct, 300) / 100),
         alpha_symbol: c.alphaSymbol ?? null, pair_address: c.pairAddress ?? null,
         base_qty: null, spot_symbol: null, score: Math.round(best.conf * 100) / 100, reasoning: best.reasoning.slice(0, 500), live: 0,
+        entry_price_source: c.source === 'alpha' ? 'alpha' : 'dexscreener',
       });
       await setBalance(env, balance - amount);
       await addTrade(env, { symbol: c.symbol, side: 'BUY (AUTO PAPER)', price: entry, qty, amount_usd: amount, pnl: null, note: `Brain confidence ${(best.conf * 100).toFixed(0)}% — SL -${settings.sl_pct}% / TP1 +${settings.tp1_pct}% / TP2 +${settings.tp2_pct}%` });
@@ -831,6 +911,7 @@ async function runTick(env: Env): Promise<{ checked: number; actions: string[] }
         tp2_price: entry * (1 + num(settings.tp2_pct, 300) / 100),
         alpha_symbol: c.alphaSymbol ?? null, pair_address: null,
         base_qty: r.executedQty, spot_symbol: spot, score: Math.round(best.conf * 100) / 100, reasoning: best.reasoning.slice(0, 500), live: 1,
+        entry_price_source: 'alpha',
       });
       await addTrade(env, { symbol: c.symbol, side: 'BUY (AUTO LIVE)', price: entry, qty: r.executedQty, amount_usd: amount, pnl: null, note: `Binance order #${r.orderId} ${spot} — brain ${(best.conf * 100).toFixed(0)}% (LIVE, real money)` });
       actions.push(`Auto-buy ${c.symbol} (LIVE) $${amount} on Binance ${spot} — brain ${(best.conf * 100).toFixed(0)}%`);
@@ -849,6 +930,7 @@ async function runTick(env: Env): Promise<{ checked: number; actions: string[] }
         tp2_price: entry * (1 + num(settings.tp2_pct, 300) / 100),
         alpha_symbol: null, pair_address: c.pairAddress ?? null,
         base_qty: null, spot_symbol: null, score: Math.round(best.conf * 100) / 100, reasoning: best.reasoning.slice(0, 500), live: 1,
+        entry_price_source: 'dexscreener',
       });
       await addTrade(env, { symbol: c.symbol, side: 'BUY (AUTO LIVE)', price: entry, qty: r.qty, amount_usd: amount, pnl: null, note: `Jupiter swap ${r.signature} — brain ${(best.conf * 100).toFixed(0)}% (LIVE, real money)` });
       actions.push(`Auto-buy ${c.symbol} (LIVE) $${amount} via Jupiter ${r.signature} — brain ${(best.conf * 100).toFixed(0)}%`);
@@ -886,13 +968,14 @@ async function doBuy(env: Env, b: any): Promise<{ positionId: number; entry: num
     const balance = await getBalance(env);
     if (amount > balance) throw new Error(`Not enough paper balance ($${balance.toFixed(2)} available).`);
     const probe: Position = { id: 0, ...base, entry_price: price, qty: 0, amount_usd: amount, status: 'open', created_at: nowIso(), tp1_done: 0 };
-    const livePriceNow = await livePrice(probe);
+    const livePriceNow = await livePrice(env, probe);
     const entry = livePriceNow && livePriceNow > 0 ? livePriceNow : price;
     const qty = amount / entry;
     const id = await insertPosition(env, {
       ...base, entry_price: entry, qty, amount_usd: amount,
       sl_price: entry * (1 - slPct), tp1_price: entry * (1 + tp1Pct), tp2_price: entry * (1 + tp2Pct),
       base_qty: null, spot_symbol: null, score: null, reasoning: null, live: 0,
+      entry_price_source: b.source === 'pumpfun' ? 'curve' : b.source === 'alpha' ? 'alpha' : 'dexscreener',
     });
     await setBalance(env, balance - amount);
     await addTrade(env, { symbol: b.symbol, side: 'BUY (PAPER)', price: entry, qty, amount_usd: amount, pnl: null, note: `Paper buy — SL -${Math.round(slPct * 100)}% / TP1 +${Math.round(tp1Pct * 100)}% / TP2 +${Math.round(tp2Pct * 100)}%` });
@@ -910,6 +993,7 @@ async function doBuy(env: Env, b: any): Promise<{ positionId: number; entry: num
       ...base, chain: 'alpha', entry_price: entry, qty: r.executedQty, amount_usd: amount,
       sl_price: entry * (1 - slPct), tp1_price: entry * (1 + tp1Pct), tp2_price: entry * (1 + tp2Pct),
       base_qty: r.executedQty, spot_symbol: spot, score: null, reasoning: null, live: 1,
+      entry_price_source: 'alpha',
     });
     await addTrade(env, { symbol: b.symbol, side: 'BUY (LIVE)', price: entry, qty: r.executedQty, amount_usd: amount, pnl: null, note: `Binance order #${r.orderId} ${spot} (LIVE, real money)` });
     return { positionId: id, entry, qty: r.executedQty, note: `Live buy on Binance ${spot} — order #${r.orderId}.`, live: true };
@@ -923,6 +1007,7 @@ async function doBuy(env: Env, b: any): Promise<{ positionId: number; entry: num
     ...base, entry_price: entry, qty: r.qty, amount_usd: amount,
     sl_price: entry * (1 - slPct), tp1_price: entry * (1 + tp1Pct), tp2_price: entry * (1 + tp2Pct),
     base_qty: null, spot_symbol: null, score: null, reasoning: null, live: 1,
+    entry_price_source: 'live',
   });
   await addTrade(env, { symbol: b.symbol, side: 'BUY (LIVE)', price: entry, qty: r.qty, amount_usd: amount, pnl: null, note: `Jupiter swap ${r.signature} (LIVE, real money)` });
   return { positionId: id, entry, qty: r.qty, note: `Live buy via Jupiter — tx ${r.signature}.`, live: true };
@@ -1032,7 +1117,7 @@ export default {
           getSettings(env), getBalance(env), getPositions(env, 'open'), getTrades(env, 100),
         ]);
         const enriched = await Promise.all(positions.map(async (p) => {
-          const last = await livePrice(p);
+          const last = await livePrice(env, p);
           // Cost basis is entry price × REMAINING qty — not amount_usd, which
           // is the original amount and stops tracking the position after a
           // partial TP1 sell halves the qty (CURL: $1 in, half sold at TP1,
@@ -1189,7 +1274,7 @@ export default {
         // covers about a minute). ?limit= caps at 500.
         const limit = Math.min(Math.max(num(url.searchParams.get('limit'), 100), 1), 500);
         const event = (url.searchParams.get('event') || '').toUpperCase();
-        const ALLOWED_EVENTS = ['BOUGHT', 'DETECTED', 'SKIPPED', 'FILTERED', 'FAILED', 'QUEUED_LIVE'];
+        const ALLOWED_EVENTS = ['BOUGHT', 'DETECTED', 'SKIPPED', 'FILTERED', 'FAILED', 'QUEUED_LIVE', 'PRICE_MISMATCH'];
         const { results } = env.SNIPE_DB
           ? event && ALLOWED_EVENTS.includes(event)
             ? await env.SNIPE_DB.prepare('SELECT * FROM sniper_log WHERE event = ? ORDER BY id DESC LIMIT ?').bind(event, limit).all()
@@ -1322,12 +1407,32 @@ export default {
         const live = p.live === 1; // live positions always sell for real
         const pct = path === '/api/close' ? 1 : Math.min(1, Math.max(0.01, num(b.pct, 1)));
         try {
-          const liveNow = await livePrice(p);
-          const price = liveNow && liveNow > 0 ? liveNow : num(b.priceUsd, p.entry_price);
+          // Price fallback chain (honest, in order): fresh live quote →
+          // last known SANE price the engine stored → entry price, and ONLY
+          // entry when no price was ever recorded. The old code fell back
+          // straight to entry, so 5 manual closes on 2026-12-02 all booked
+          // exactly $0 P&L while the tokens had moved. Which fallback was
+          // used is recorded in the trade note.
+          const liveNow = await livePrice(env, p);
+          let price: number;
+          let priceBasis: string;
+          if (liveNow && liveNow > 0) {
+            price = liveNow; priceBasis = 'live quote';
+          } else if (p.last_price && p.last_price > 0) {
+            price = p.last_price; priceBasis = `last known price $${p.last_price} (no fresh quote)`;
+          } else {
+            price = p.entry_price; priceBasis = 'entry price (no live price ever recorded)';
+          }
+          // Same sanity guard as the auto-exits: refuse a wild quote even
+          // when the user taps Close — a 439,000× quote is a bad quote.
+          const chk = checkExitPrice(p.entry_price, price);
+          if (!chk.ok) {
+            return err(`Sell refused: ${priceBasis} $${price} vs entry $${p.entry_price} — ${chk.reason}. This looks like a bad quote, not a real move. Position kept open; try again when the quote normalises.`, 400);
+          }
           const sellQty = p.qty * pct;
           const cost = p.amount_usd * pct;
           let proceeds = sellQty * price;
-          let note = `Manual ${live ? 'LIVE' : 'paper'} sell — ${Math.round(pct * 100)}%`;
+          let note = `Manual ${live ? 'LIVE' : 'paper'} sell — ${Math.round(pct * 100)}% @ $${price} (${priceBasis})`;
           if (live && p.source === 'alpha') {
             if (!p.spot_symbol) return err('Alpha position has no spot symbol — cannot sell live.');
             const r = await binanceSellFraction(env, p.spot_symbol, pct);
