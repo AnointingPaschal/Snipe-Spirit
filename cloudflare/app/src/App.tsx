@@ -167,6 +167,12 @@ export default function App() {
   const [sniperFeed, setSniperFeed] = useState<SniperToken[]>([]);
   const [sniperLog, setSniperLog] = useState<SniperLogEntry[]>([]);
   const [sniperSettings, setSniperSettings] = useState<SniperSettings>(DEFAULT_SNIPER_SETTINGS);
+  // Last sniper settings synced from the Worker (/api/state). The Sniper tab
+  // displays the Worker's own values — never local defaults — and a 30s
+  // background refresh must not wipe the user's unsaved edits.
+  const sniperSyncedRef = useRef<string | null>(null);
+  const sniperSettingsRef = useRef<SniperSettings>(DEFAULT_SNIPER_SETTINGS);
+  useEffect(() => { sniperSettingsRef.current = sniperSettings; }, [sniperSettings]);
   const [sniperStatus, setSniperStatus] = useState<{ wsConnected?: boolean; lastPollAt?: string | null; lastPollCount?: number } | null>(null);
   const [sniperLoading, setSniperLoading] = useState(false);
   const [sniperBusy, setSniperBusy] = useState(false);
@@ -177,12 +183,32 @@ export default function App() {
   const [saving, setSaving] = useState(false);
   const [resetArmed, setResetArmed] = useState(false);
 
+  // Sniper settings as the Worker reports them in /api/state (the same values
+  // the engine enforces). Missing keys fall back to the code defaults, but
+  // the form never invents values the Worker doesn't have.
+  const pickSniperSettings = (s: Settings): SniperSettings => ({
+    sniper_enabled: s.sniper_enabled ?? DEFAULT_SNIPER_SETTINGS.sniper_enabled,
+    sniper_buy_usd: s.sniper_buy_usd ?? DEFAULT_SNIPER_SETTINGS.sniper_buy_usd,
+    sniper_max_mcap_usd: s.sniper_max_mcap_usd ?? DEFAULT_SNIPER_SETTINGS.sniper_max_mcap_usd,
+    sniper_min_liquidity_usd: s.sniper_min_liquidity_usd ?? DEFAULT_SNIPER_SETTINGS.sniper_min_liquidity_usd,
+    sniper_slippage_bps: s.sniper_slippage_bps ?? DEFAULT_SNIPER_SETTINGS.sniper_slippage_bps,
+    sniper_cooldown_sec: s.sniper_cooldown_sec ?? DEFAULT_SNIPER_SETTINGS.sniper_cooldown_sec,
+    sniper_max_per_hour: s.sniper_max_per_hour ?? DEFAULT_SNIPER_SETTINGS.sniper_max_per_hour,
+  });
+
   const loadState = useCallback(async () => {
     if (!apiAvailable()) { setLoading(false); setStateError('Worker API URL is not configured in this build.'); return; }
     try {
       const s = await api.state();
       setState(s);
       setForm(s.settings || DEFAULT_SETTINGS);
+      // Sniper settings come from /api/state. Only overwrite the form when
+      // the user has no unsaved edits (local copy still equals last sync).
+      const picked = pickSniperSettings(s.settings || DEFAULT_SETTINGS);
+      if (sniperSyncedRef.current === null || JSON.stringify(sniperSettingsRef.current) === sniperSyncedRef.current) {
+        sniperSyncedRef.current = JSON.stringify(picked);
+        setSniperSettings(picked);
+      }
       setStateError('');
       setLastUpdated(new Date());
     } catch (e: any) {
@@ -208,10 +234,10 @@ export default function App() {
       // ever returns a repeated mint.
       if (f.status === 'fulfilled') setSniperFeed(dedupeByMint(f.value?.tokens || []));
       if (l.status === 'fulfilled') setSniperLog(l.value?.log || []);
-      if (s.status === 'fulfilled') {
-        if (s.value?.settings) setSniperSettings({ ...DEFAULT_SNIPER_SETTINGS, ...s.value.settings });
-        if (s.value?.status) setSniperStatus(s.value.status);
-      }
+      // Sniper SETTINGS come from /api/state (see loadState) — this route is
+      // only used for the Durable Object connection status. The form must
+      // never silently fall back to local defaults if a fetch fails.
+      if (s.status === 'fulfilled' && s.value?.status) setSniperStatus(s.value.status);
     } catch { /* sniper panel shows its own empty state */ }
     finally { setSniperLoading(false); }
   }, []);
@@ -332,8 +358,11 @@ export default function App() {
     setSniperSaving(true);
     try {
       await api.saveSniperSettings(sniperSettings);
+      // The saved values are now the server's values — mark them synced so a
+      // background refresh keeps showing them instead of stale ones.
+      sniperSyncedRef.current = JSON.stringify(sniperSettings);
       setToast(sniperSettings.sniper_enabled === '1' ? 'Sniper is ON — new pump.fun tokens will be auto-sniped when they pass your filters.' : 'Sniper settings saved. Sniper is OFF.');
-      await loadSniper();
+      await loadState(); await loadSniper();
     } catch (e: any) { setToast(e?.message || 'Could not save sniper settings.'); }
     finally { setSniperSaving(false); }
   }
@@ -716,7 +745,7 @@ function SniperTab({ feed, log, settings, setSettings, status, loading, busy, sa
 
       <section className="panel p-5">
         <p className="text-sm font-black">Sniper settings</p>
-        <p className="mt-1 text-xs text-muted">Defaults are OFF and $1 — the same size as a normal paper trade{isLive ? ' (live snipes are capped at your live max trade).' : '.'}</p>
+        <p className="mt-1 text-xs text-muted">Loaded live from the Worker — these are the exact values the sniper enforces{isLive ? ' (live snipes are capped at your live max trade).' : '.'}</p>
         <div className="mt-3 grid grid-cols-2 gap-2">
           {field('sniper_buy_usd', 'Buy size', 'USDC')}
           {field('sniper_max_mcap_usd', 'Max entry mcap', 'USDC')}
@@ -753,7 +782,7 @@ function SniperTab({ feed, log, settings, setSettings, status, loading, busy, sa
         ) : (
           <div className="space-y-2">
             {feed.map((t) => (
-              <div key={t.mint} className="panel flex items-center gap-3 p-3.5">
+              <div key={t.mint} className="panel flex flex-row items-center gap-3 p-3.5">
                 <TokenLogo token={t} />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
@@ -901,7 +930,7 @@ function ScannerTab({ source, setSource, sort, setSort, tokens, loading, note, q
         ) : (
           <div className="space-y-2">
             {watchlist.map((w) => (
-              <div key={w.mint} className="panel flex items-center gap-3 p-3">
+              <div key={w.mint} className="panel flex flex-row items-center gap-3 p-3">
                 <TokenLogo token={w} size={40} />
                 <button
                   className="min-w-0 flex-1 text-left"
@@ -941,7 +970,7 @@ function ScannerTab({ source, setSource, sort, setSort, tokens, loading, note, q
         <div className="mt-5 space-y-2">
           {tokens.map((t, i) => (
             <button key={`${t.source}-${t.mint}-${t.pairAddress || ''}`} onClick={() => onSelect(t)}
-              className="panel flex w-full items-center gap-3 p-3.5 text-left transition active:scale-[0.99]">
+              className="panel flex flex-row w-full items-center gap-3 p-3.5 text-left transition active:scale-[0.99]">
               <TokenLogo token={t} />
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-2">
@@ -1159,7 +1188,7 @@ function SettingsTab({ form, setForm, saving, onSave, killOn, onToggleKill, rese
         {field('live_daily_loss_usd', 'Live daily loss', 'USDC')}
         {field('max_price_impact_pct', 'Max price impact', '%')}
       </div>
-      <button onClick={onGoSniper} className="panel flex w-full items-center justify-between p-4 text-left">
+      <button onClick={onGoSniper} className="panel flex flex-row w-full items-center justify-between p-4 text-left">
         <span>
           <span className="flex items-center gap-2 font-black"><Zap size={16} className="text-blue" /> pump.fun sniper settings</span>
           <span className="mt-0.5 block text-xs text-muted">Buy size, max entry mcap, slippage, cooldown and hourly cap live on the Sniper tab.</span>
