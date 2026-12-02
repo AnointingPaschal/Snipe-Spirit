@@ -121,6 +121,36 @@ function mapPortalToken(m: any, solPrice: number): PumpToken | null {
   };
 }
 
+/** Fill in a price/mcap from DexScreener for tokens the bonding-curve math
+ *  could not price (brand-new coins often report no reserves yet). One call
+ *  covers many mints. Never invents a $0 price — a token that still has no
+ *  price keeps priceUsd undefined and is shown as "price pending". */
+async function enrichPrices(tokens: PumpToken[]): Promise<void> {
+  const need = tokens.filter((t) => !t.priceUsd || t.priceUsd <= 0);
+  if (!need.length) return;
+  try {
+    const mints = need.map((t) => t.mint).join(',');
+    const d = await fetchJson(`https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(mints)}`, 8000);
+    const byMint = new Map<string, any>();
+    for (const p of d?.pairs || []) {
+      const m = p?.baseToken?.address;
+      if (!m) continue;
+      const cur = byMint.get(m);
+      if (!cur || num(p?.liquidity?.usd) > num(cur?.liquidity?.usd)) byMint.set(m, p);
+    }
+    for (const t of need) {
+      const p = byMint.get(t.mint);
+      if (!p) continue;
+      const price = num(p?.priceUsd);
+      if (price > 0) t.priceUsd = price;
+      const mc = num(p?.marketCap) || num(p?.fdv);
+      if (mc > 0) t.mcap = mc;
+    }
+  } catch {
+    /* enrichment is best-effort; the token stays price-pending */
+  }
+}
+
 export class SniperRoom {
   private state: DurableObjectState;
   private env: SniperEnv;
@@ -229,7 +259,9 @@ export class SniperRoom {
       if (!payload) return;
       const sol = await solPriceUsd();
       const token = mapPortalToken(payload, sol);
-      if (token) await this.processToken(token, 'ws');
+      if (!token) return;
+      if (!token.priceUsd) await enrichPrices([token]);
+      await this.processToken(token, 'ws');
     } catch {
       /* a bad WS frame must never kill the room */
     }
@@ -243,10 +275,15 @@ export class SniperRoom {
     this.lastPollAt = nowIso();
     this.lastPollCount = list.length;
     await this.state.storage.put('lastPollAt', this.lastPollAt);
-    let n = 0;
+    const mapped: PumpToken[] = [];
     for (const row of list) {
       const token = mapPumpCoin(row, sol);
-      if (!token) continue;
+      if (token) mapped.push(token);
+    }
+    // Price the ones the bonding-curve math could not price before storing.
+    await enrichPrices(mapped);
+    let n = 0;
+    for (const token of mapped) {
       const isNew = await this.processToken(token, source);
       if (isNew) n++;
     }
@@ -315,37 +352,45 @@ export class SniperRoom {
     await this.ensureSchema();
     const db = this.env.SNIPE_DB;
     if (!db) return false;
-    const existing = await db.prepare('SELECT mint FROM sniper_feed WHERE mint = ?').bind(token.mint).first();
     const ageSec =
       token.created_timestamp && token.created_timestamp > 0
         ? Math.max(0, Math.round(Date.now() / 1000 - token.created_timestamp))
         : null;
-    if (!existing) {
+    // Atomic upsert: INSERT OR IGNORE + changes count replaces the old
+    // SELECT-then-INSERT, which could race (WS + poll for the same mint in
+    // the same instant) and either duplicate the feed row or abort the
+    // poll cycle on a PK conflict.
+    const r = await db
+      .prepare(
+        'INSERT OR IGNORE INTO sniper_feed (mint, symbol, name, image_uri, mcap, price_usd, source, detected_at, created_timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .bind(
+        token.mint,
+        token.symbol,
+        token.name,
+        token.image_uri ?? null,
+        token.mcap ?? null,
+        token.priceUsd ?? null,
+        source,
+        nowIso(),
+        token.created_timestamp ?? null,
+      )
+      .run();
+    const inserted = num((r.meta as any)?.changes, 0) > 0;
+    if (!inserted) {
+      // Already seen: refresh price/mcap/icon but do not re-evaluate or re-buy.
       await db
-        .prepare(
-          'INSERT INTO sniper_feed (mint, symbol, name, image_uri, mcap, price_usd, source, detected_at, created_timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        )
-        .bind(
-          token.mint,
-          token.symbol,
-          token.name,
-          token.image_uri ?? null,
-          token.mcap ?? null,
-          token.priceUsd ?? null,
-          source,
-          nowIso(),
-          token.created_timestamp ?? null,
-        )
-        .run();
-      await this.log(token.mint, token.symbol, 'DETECTED', `New pump.fun token — mcap ${token.mcap ? '$' + Math.round(token.mcap).toLocaleString() : 'n/a'}${ageSec !== null ? `, age ${ageSec}s` : ''}`, source);
-    } else {
-      // Already seen: refresh price/mcap but do not re-evaluate or re-buy.
-      await db
-        .prepare('UPDATE sniper_feed SET price_usd = COALESCE(?, price_usd), mcap = COALESCE(?, mcap) WHERE mint = ?')
-        .bind(token.priceUsd ?? null, token.mcap ?? null, token.mint)
+        .prepare('UPDATE sniper_feed SET price_usd = COALESCE(?, price_usd), mcap = COALESCE(?, mcap), image_uri = COALESCE(?, image_uri) WHERE mint = ?')
+        .bind(token.priceUsd ?? null, token.mcap ?? null, token.image_uri ?? null, token.mint)
         .run();
       return false;
     }
+    await this.log(token.mint, token.symbol, 'DETECTED', `New pump.fun token — mcap ${token.mcap ? '$' + Math.round(token.mcap).toLocaleString() : 'n/a'}${ageSec !== null ? `, age ${ageSec}s` : ''}`, source);
+    // Keep the feed bounded: latest 50 unique mints only (matches the
+    // /api/sniper/feed cap, so old rows never linger or re-surface).
+    await db
+      .prepare('DELETE FROM sniper_feed WHERE mint NOT IN (SELECT mint FROM sniper_feed ORDER BY detected_at DESC LIMIT 50)')
+      .run();
 
     const settings = await this.getSettings();
     if (settings.sniper_enabled !== '1') {
