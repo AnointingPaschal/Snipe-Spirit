@@ -1,15 +1,21 @@
-# Snipe Spirit on Cloudflare — v5 "Matrix"
+# Snipe Spirit on Cloudflare — v6 "Light"
 
-Snipe Spirit v5, hosted on Cloudflare: a **paper / live mode switch** for the
-same engine that runs locally in `../src`, now with the **original Matrix
-terminal look** and a **pump.fun instant sniper**.
+Snipe Spirit v6, hosted on Cloudflare: a **paper / live mode switch** for the
+same engine that runs locally in `../src`, now with a **light, clean,
+professional UI** and a **pump.fun instant sniper that really buys**.
 
 - **Frontend:** Vite + React + TS + Tailwind on Cloudflare Pages
-  (`snipe-spirit`). Matrix theme, exactly like the original March 2026
-  dashboard: pure black `#000000`, neon green `#00ff41`, yellow `#ffea00`,
-  red `#ff2a2a`, blue `#00aaff`, Share Tech Mono, ALL CAPS, zero
-  border-radius, matrix rain canvas, top tab navigation. **No gradients,
-  no glass, no rounded corners.**
+  (`snipe-spirit`). Light theme: white `#FFFFFF` page, white cards with
+  soft grey `#E5E7EB` borders, dark slate `#0F172A` text, one calm blue
+  `#2563EB` accent (green `#16A34A` gains/buy, red `#DC2626` losses/sell),
+  Inter/system sans, sentence case, 8px rounded corners, top tab
+  navigation. **No dark backgrounds, no neon, no gradients, no glass.**
+  Every number comes from the Worker APIs — no demo/placeholder data.
+  The Worker URL is baked into the bundle at build time via
+  `VITE_API_URL`; the build **fails loudly** without it (see Deploy) —
+  a build without it ships an app that shows "WORKER API URL IS NOT
+  CONFIGURED" with blank Home/Sniper/Settings tabs (this happened on
+  the 2026-12-02 fix deploy and was the reason for the guard).
 - **Backend:** Cloudflare Worker (`snipe-spirit-api`) + D1
   (`snipe-spirit-db`), cron every 1 minute running the SL/TP engine +
   auto-buy, plus a **SniperRoom Durable Object** for pump.fun.
@@ -32,8 +38,9 @@ terminal look** and a **pump.fun instant sniper**.
   pools (Solana), Binance Alpha public list (Alpha). DexScreener root
   endpoints (`/token-boosts`, `/token-profiles`) are Cloudflare-challenged
   and are NOT used.
-- Paper: virtual $10,000 in D1, $1/trade default, max 3 positions,
-  daily loss limit $200.
+- Paper: virtual $10,000 in D1, $1/trade default, max 5 positions (raised
+  from 3 on 2026-12-02 so the sniper has room alongside the Alpha
+  auto-buyer), daily loss limit $200. Sniper max entry mcap $50,000.
 - Live caps: max trade $5 default (`live_max_trade_usd`), daily loss $20
   default (`live_daily_loss_usd`), max Jupiter price impact 5%
   (`max_price_impact_pct`), kill switch pauses buys.
@@ -75,6 +82,11 @@ Architecture:
   defaults to the paper trade size ($1) / live cap ($5); the kill switch
   and daily-loss limit stop the sniper too; a mint is never sniped twice
   (dedupe by mint in D1).
+- **Proven live 2026-12-02:** first real paper snipe — CURL, $1 @
+  $0.0000021665, position #11, detected via WS, 06:33:24 WAT
+  (mint BZMgEfW2…). It had been blocked before by a $2,000 max-mcap
+  filter and 3/3 full positions; raising max mcap to $50,000 and max
+  positions to 5 unblocked it.
 - **Proving it:** `POST /api/sniper/test` forces one detection cycle
   through the fallback poll path (no waiting for a WS event). With
   `{"forceBuy": true}` it also buys the newest just-listed pump token
