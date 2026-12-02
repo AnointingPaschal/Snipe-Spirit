@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { BookmarkPlus, ExternalLink, Loader2, ShieldAlert, ShieldCheck, TrendingDown, TrendingUp, X } from 'lucide-react';
-import { api, fmtCompact, fmtPct, fmtPrice, fmtUsd } from '../lib/api';
+import { api, dexPairAddressForMint, fmtCompact, fmtPct, fmtPrice, fmtUsd, geckoOhlcvDirect } from '../lib/api';
 import type { SafetyCheck, Settings, Token } from '../lib/types';
 import { Sparkline } from './charts';
 
@@ -51,20 +51,38 @@ export default function TokenSheet({
   useEffect(() => {
     let alive = true;
     (async () => {
-      try {
-        if (token.source === 'alpha' && token.alphaSymbol) {
+      // Alpha: Worker klines only (Binance's Alpha endpoint is not
+      // callable directly from a browser).
+      if (token.source === 'alpha' && token.alphaSymbol) {
+        try {
           const d = await api.klines(token.alphaSymbol);
           if (alive && d?.closes?.length > 1) setCloses(d.closes);
           else if (alive) setChartNote('No chart data for this Alpha token yet.');
-        } else if (token.pairAddress) {
-          const d = await api.ohlcv(token.pairAddress);
-          if (alive && d?.closes?.length > 1) setCloses(d.closes);
-          else if (alive) setChartNote('No chart history for this pair yet.');
-        } else {
-          setChartNote('No chart history for this token yet.');
+        } catch {
+          if (alive) setChartNote('Chart unavailable — the Worker could not reach Binance for this token.');
         }
+        return;
+      }
+      // Solana: resolve the pair (sniper-feed tokens store none), then try
+      // the Worker's OHLCV, then GeckoTerminal directly from this device —
+      // GeckoTerminal rate-limits the Worker's egress IP (HTTP 429).
+      let pair = token.pairAddress || null;
+      if (!pair) {
+        try { pair = await dexPairAddressForMint(token.mint); } catch { /* no pair found */ }
+      }
+      if (!pair) {
+        if (alive) setChartNote('No trading pair found for this token yet — it may be too new for a chart.');
+        return;
+      }
+      try {
+        const d = await api.ohlcv(pair);
+        if (alive && d?.closes?.length > 1) { setCloses(d.closes); return; }
+      } catch { /* fall through to the direct fetch */ }
+      try {
+        const closes = await geckoOhlcvDirect(pair);
+        if (alive) setCloses(closes);
       } catch {
-        if (alive) setChartNote('Chart unavailable right now.');
+        if (alive) setChartNote('Chart unavailable — GeckoTerminal did not respond from the Worker or your device. Try again in a minute.');
       }
     })();
     (async () => {
@@ -147,7 +165,7 @@ export default function TokenSheet({
 
         <div className="mt-4 bg-panel p-3">
           {closes ? <Sparkline data={closes} height={72} /> : <p className="py-6 text-center text-sm text-muted">{chartNote || 'Loading chart…'}</p>}
-          <p className="mt-1 text-center text-[11px] text-muted">Last 48 candles</p>
+          <p className="mt-1 text-center text-[11px] text-muted">Last 48 minutes</p>
         </div>
 
         <div className="mt-4 grid grid-cols-3 gap-2 text-center">
