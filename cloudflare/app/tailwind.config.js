@@ -4,28 +4,28 @@ export default {
   theme: {
     extend: {
       colors: {
-        // Original Snipe Spirit Matrix terminal palette (March 2026).
-        matrix: '#00ff41',
-        green: '#00ff41',
-        yellow: '#ffea00',
-        red: '#ff2a2a',
-        blue: '#00aaff',
-        panel: '#050a05',
-        panelhead: '#0a140a',
-        line: '#004411',
-        main: '#b3ffc2',
-        muted: '#4d9961',
-        ink: '#000000',
+        // Light, clean, professional palette. One calm accent (blue);
+        // green = gains/buy, red = losses/sell, amber = warnings only.
+        green: '#16A34A',
+        yellow: '#D97706',
+        red: '#DC2626',
+        blue: '#2563EB',
+        panel: '#F1F5F9',
+        panelhead: '#F8FAFC',
+        line: '#E5E7EB',
+        main: '#0F172A',
+        muted: '#64748B',
+        ink: '#0F172A',
+        surface: '#F8FAFC',
       },
       fontFamily: {
-        mono: ["'Share Tech Mono'", 'monospace'],
-        sans: ["'Share Tech Mono'", 'monospace'],
+        mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'monospace'],
+        sans: ['Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'sans-serif'],
       },
       boxShadow: {
-        card: 'none',
-        lift: 'none',
-        nav: 'none',
-        glow: '0 0 10px rgba(0,255,65,0.15)',
+        card: '0 1px 2px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.08)',
+        lift: '0 4px 12px rgba(15, 23, 42, 0.10)',
+        nav: '0 1px 2px rgba(15, 23, 42, 0.06)',
       },
       keyframes: {
         fadeUp: { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'translateY(0)' } },
