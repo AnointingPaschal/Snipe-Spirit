@@ -31,8 +31,11 @@
 import { Connection, Keypair, PublicKey, VersionedTransaction } from '@solana/web3.js';
 import bs58 from 'bs58';
 
+export { SniperRoom } from './sniper-room';
+
 export interface Env {
   SNIPE_DB?: any; // D1 binding
+  SNIPER_ROOM?: any; // Durable Object binding (pump.fun sniper)
   SOLANA_PRIVATE_KEY?: string; // Worker secret — never logged
   BINANCE_API_KEY?: string; // Worker secret — never logged
   BINANCE_API_SECRET?: string; // Worker secret — never logged
@@ -62,6 +65,14 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   live_max_trade_usd: '5',
   live_daily_loss_usd: '20',
   max_price_impact_pct: '5',
+  // Pump.fun sniper (defaults OFF — see README; kill switch + daily loss stop it too)
+  sniper_enabled: '0',
+  sniper_buy_usd: '1',
+  sniper_max_mcap_usd: '50000',
+  sniper_min_liquidity_usd: '0',
+  sniper_slippage_bps: '300',
+  sniper_cooldown_sec: '60',
+  sniper_max_per_hour: '5',
 };
 const STARTING_BALANCE = 10000;
 
@@ -129,6 +140,10 @@ async function ensureSchema(env: Env) {
     'CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY, balance REAL NOT NULL)',
     "CREATE TABLE IF NOT EXISTS positions (id INTEGER PRIMARY KEY AUTOINCREMENT, symbol TEXT, name TEXT, mint TEXT, chain TEXT, source TEXT, entry_price REAL, qty REAL, amount_usd REAL, sl_price REAL, tp1_price REAL, tp2_price REAL, tp1_done INTEGER DEFAULT 0, status TEXT DEFAULT 'open', created_at TEXT, alpha_symbol TEXT, pair_address TEXT, base_qty REAL, spot_symbol TEXT, score REAL, reasoning TEXT, live INTEGER DEFAULT 0)",
     'CREATE TABLE IF NOT EXISTS trades (id INTEGER PRIMARY KEY AUTOINCREMENT, symbol TEXT, side TEXT, price REAL, qty REAL, amount_usd REAL, pnl REAL, note TEXT, created_at TEXT)',
+    "CREATE TABLE IF NOT EXISTS sniper_feed (mint TEXT PRIMARY KEY, symbol TEXT, name TEXT, image_uri TEXT, mcap REAL, price_usd REAL, source TEXT, detected_at TEXT, created_timestamp INTEGER)",
+    'CREATE TABLE IF NOT EXISTS sniper_log (id INTEGER PRIMARY KEY AUTOINCREMENT, mint TEXT, symbol TEXT, event TEXT, detail TEXT, source TEXT, created_at TEXT)',
+    'CREATE TABLE IF NOT EXISTS sniper_pending (mint TEXT PRIMARY KEY, symbol TEXT, name TEXT, payload TEXT, created_at TEXT)',
+    'CREATE TABLE IF NOT EXISTS watchlist (mint TEXT PRIMARY KEY, symbol TEXT, name TEXT, chain TEXT, source TEXT, pair_address TEXT, alpha_symbol TEXT, icon_url TEXT, added_at TEXT)',
   ];
   for (const sql of stmts) await env.SNIPE_DB.exec(sql);
   for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) {
@@ -692,6 +707,11 @@ async function runTick(env: Env): Promise<{ checked: number; actions: string[] }
     }
   }
 
+  // 1b) Queued live snipes from the pump.fun DO (live mode only).
+  if (live) {
+    try { await processPendingSnipes(env, settings, actions); } catch { /* never kill the tick */ }
+  }
+
   // 2) Auto-buy — one best scored candidate per tick.
   if (settings.auto_trade !== '1') return { checked: open.length, actions };
   const loss = await dailyRealizedLoss(env);
@@ -857,6 +877,81 @@ async function doBuy(env: Env, b: any): Promise<{ positionId: number; entry: num
 }
 
 // ---------------------------------------------------------------------------
+// Pump.fun sniper — main-Worker side
+// The Durable Object (SniperRoom) owns the PumpPortal WS + 15s poll and
+// writes sniper_feed / sniper_log in D1. This side owns: the HTTP routes,
+// the /api/sniper/test forced poll cycle, and executing queued LIVE snipes
+// on the cron tick (Jupiter path — the DO never touches live money).
+// ---------------------------------------------------------------------------
+const SNIPER_ALLOWED = ['sniper_enabled', 'sniper_buy_usd', 'sniper_max_mcap_usd', 'sniper_min_liquidity_usd', 'sniper_slippage_bps', 'sniper_cooldown_sec', 'sniper_max_per_hour'];
+
+function sniperStub(env: Env): any | null {
+  try {
+    if (!env.SNIPER_ROOM) return null;
+    return env.SNIPER_ROOM.get(env.SNIPER_ROOM.idFromName('global'));
+  } catch { return null; }
+}
+
+async function sniperLog(env: Env, mint: string, symbol: string, event: string, detail: string, source: string) {
+  if (!env.SNIPE_DB) return;
+  try {
+    await env.SNIPE_DB.prepare('INSERT INTO sniper_log (mint, symbol, event, detail, source, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(mint, symbol, event, detail, source, nowIso()).run();
+  } catch { /* ignore */ }
+}
+
+/** Execute queued live snipes (placed by the DO when mode=live). Runs on the cron tick. */
+async function processPendingSnipes(env: Env, settings: Record<string, string>, actions: string[]): Promise<void> {
+  if (!env.SNIPE_DB) return;
+  const { results } = await env.SNIPE_DB.prepare('SELECT * FROM sniper_pending ORDER BY created_at ASC LIMIT 5').all();
+  for (const row of results || []) {
+    let payload: any = {};
+    try { payload = JSON.parse(String(row.payload || '{}')); } catch { payload = {}; }
+    try {
+      const r = await doBuy(env, {
+        symbol: row.symbol, name: row.name, mint: row.mint, chain: 'solana', source: 'pumpfun',
+        priceUsd: payload.priceUsd, amountUsd: payload.amountUsd,
+        alphaSymbol: null, pairAddress: null,
+      });
+      await env.SNIPE_DB.prepare('DELETE FROM sniper_pending WHERE mint = ?').bind(row.mint).run();
+      await sniperLog(env, String(row.mint), String(row.symbol), 'BOUGHT', `Live snipe executed via Jupiter — position #${r.positionId} @ $${r.entry} (tx in trade note).`, 'ws/poll');
+      actions.push(`Sniper (LIVE): bought ${row.symbol} via Jupiter — position #${r.positionId}`);
+    } catch (e: any) {
+      await env.SNIPE_DB.prepare('DELETE FROM sniper_pending WHERE mint = ?').bind(row.mint).run();
+      await sniperLog(env, String(row.mint), String(row.symbol), 'FAILED', `Live snipe failed: ${e?.message || 'unknown error'} — not retried.`, 'ws/poll');
+      actions.push(`Sniper (LIVE): ${row.symbol} FAILED — ${e?.message || 'unknown error'}`);
+    }
+  }
+}
+
+function computeAnalytics(trades: Trade[]) {
+  const sells = trades.filter((t) => t.side.startsWith('SELL') && t.pnl !== null && t.pnl !== undefined);
+  const wins = sells.filter((t) => (t.pnl ?? 0) > 0);
+  const losses = sells.filter((t) => (t.pnl ?? 0) < 0);
+  const winPnl = wins.reduce((s, t) => s + (t.pnl ?? 0), 0);
+  const lossPnl = Math.abs(losses.reduce((s, t) => s + (t.pnl ?? 0), 0));
+  const avgWin = wins.length ? winPnl / wins.length : 0;
+  const avgLoss = losses.length ? lossPnl / losses.length : 0;
+  const best = sells.length ? Math.max(...sells.map((t) => t.pnl ?? 0)) : 0;
+  const worst = sells.length ? Math.min(...sells.map((t) => t.pnl ?? 0)) : 0;
+  const equityCurve: number[] = [STARTING_BALANCE];
+  let run = STARTING_BALANCE;
+  for (const t of [...trades].reverse()) {
+    if (t.pnl !== null && t.pnl !== undefined) { run += t.pnl; equityCurve.push(run); }
+  }
+  return {
+    totalTrades: sells.length,
+    wins: wins.length,
+    losses: losses.length,
+    winRate: sells.length ? Math.round((wins.length / sells.length) * 100) : 0,
+    avgWin, avgLoss, best, worst,
+    profitFactor: lossPnl > 0 ? winPnl / lossPnl : winPnl > 0 ? Infinity : 0,
+    totalPnl: sells.reduce((s, t) => s + (t.pnl ?? 0), 0),
+    equityCurve,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Router
 // ---------------------------------------------------------------------------
 export default {
@@ -916,6 +1011,174 @@ export default {
           dailyLoss: await dailyRealizedLoss(env),
           secrets: secretsConfigured(env), liveBalances,
         });
+      }
+
+      if (path === '/api/analytics') {
+        const trades = await getTrades(env, 500);
+        return json({ ok: true, ...computeAnalytics(trades) });
+      }
+
+      if (path === '/api/watchlist' && req.method === 'GET') {
+        const { results } = env.SNIPE_DB
+          ? await env.SNIPE_DB.prepare('SELECT * FROM watchlist ORDER BY added_at DESC').all()
+          : { results: [] };
+        const items = await Promise.all((results || []).map(async (w: any) => {
+          let price: number | null = null;
+          try {
+            price = w.source === 'alpha' ? await priceAlpha(w.alpha_symbol) : await priceSolana(w.mint, w.pair_address);
+          } catch { /* best effort */ }
+          return { ...w, priceUsd: price };
+        }));
+        return json({ ok: true, items });
+      }
+      if (path === '/api/watchlist' && req.method === 'POST') {
+        const b: any = await req.json().catch(() => ({}));
+        if (!b.mint || !b.symbol) return err('mint and symbol are required');
+        if (!env.SNIPE_DB) return err('Watchlist needs D1');
+        await env.SNIPE_DB.prepare(
+          'INSERT OR REPLACE INTO watchlist (mint, symbol, name, chain, source, pair_address, alpha_symbol, icon_url, added_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        ).bind(b.mint, b.symbol, b.name || b.symbol, b.chain || 'solana', b.source || 'solana', b.pairAddress || null, b.alphaSymbol || null, b.iconUrl || null, nowIso()).run();
+        return json({ ok: true, added: b.symbol });
+      }
+      if (path === '/api/watchlist' && req.method === 'DELETE') {
+        const mint = url.searchParams.get('mint') || '';
+        if (!mint) return err('mint query param required');
+        if (env.SNIPE_DB) await env.SNIPE_DB.prepare('DELETE FROM watchlist WHERE mint = ?').bind(mint).run();
+        return json({ ok: true, removed: mint });
+      }
+
+      if (path === '/api/safety') {
+        const mint = url.searchParams.get('mint') || '';
+        const pairAddress = url.searchParams.get('pairAddress') || '';
+        if (!mint && !pairAddress) return err('mint or pairAddress required');
+        const checks: { label: string; ok: boolean | null; detail: string }[] = [];
+        let pair: any = null;
+        try {
+          if (pairAddress) {
+            const d = await fetchJson(`https://api.dexscreener.com/latest/dex/pairs/solana/${pairAddress}`);
+            pair = d?.pairs?.[0] || d?.pair || null;
+          } else {
+            const d = await fetchJson(`https://api.dexscreener.com/latest/dex/tokens/${mint}`);
+            const pairs: any[] = (d?.pairs || []).sort((a: any, b: any) => num(b?.liquidity?.usd) - num(a?.liquidity?.usd));
+            pair = pairs[0] || null;
+          }
+        } catch { /* pair data unavailable */ }
+        if (pair) {
+          const liq = num(pair?.liquidity?.usd);
+          checks.push({ label: 'Liquidity', ok: liq >= 5000, detail: liq ? `$${Math.round(liq).toLocaleString()} in the top pair` : 'No liquidity data' });
+          const created = pair?.pairCreatedAt ? new Date(pair.pairCreatedAt).getTime() : NaN;
+          const ageH = Number.isFinite(created) ? (Date.now() - created) / 3600000 : null;
+          checks.push({ label: 'Pair age', ok: ageH === null ? null : ageH >= 1, detail: ageH === null ? 'Age unknown' : ageH < 1 ? `${Math.max(1, Math.round(ageH * 60))} minutes old — very fresh` : `${ageH.toFixed(1)} hours old` });
+          const txns = (pair?.txns?.h24?.buys || 0) + (pair?.txns?.h24?.sells || 0);
+          checks.push({ label: '24h activity', ok: txns >= 10, detail: `${txns} transactions in 24h` });
+          const chg = num(pair?.priceChange?.h24);
+          checks.push({ label: '24h price move', ok: Math.abs(chg) < 80, detail: `${chg >= 0 ? '+' : ''}${chg.toFixed(1)}% in 24h` });
+        } else {
+          checks.push({ label: 'DexScreener pair', ok: null, detail: 'No pair found for this mint yet — it may be too new to trade on a DEX.' });
+        }
+        let mintAuthority: string | null = null;
+        let freezeAuthority: string | null = null;
+        let mintAuthChecked = false;
+        if (mint) {
+          try {
+            const conn = solConnection(env);
+            const info: any = await conn.getParsedAccountInfo(new PublicKey(mint));
+            const parsed = info?.value?.data?.parsed?.info;
+            if (parsed) {
+              mintAuthChecked = true;
+              mintAuthority = parsed.mintAuthority ?? null;
+              freezeAuthority = parsed.freezeAuthority ?? null;
+            }
+          } catch { /* RPC unavailable */ }
+        }
+        if (mintAuthChecked) {
+          checks.push({ label: 'Mint authority', ok: mintAuthority === null, detail: mintAuthority ? `Still active (${mintAuthority.slice(0, 8)}…) — supply can be increased` : 'Renounced — no new minting possible' });
+          checks.push({ label: 'Freeze authority', ok: freezeAuthority === null, detail: freezeAuthority ? `Still active (${freezeAuthority.slice(0, 8)}…) — holders can be frozen` : 'Renounced — holders cannot be frozen' });
+        } else {
+          checks.push({ label: 'Mint / freeze authority', ok: null, detail: 'Could not read the mint account from Solana RPC right now.' });
+        }
+        return json({ ok: true, pair: pair ? mapDexPair(pair) : null, checks });
+      }
+
+      // ---- Pump.fun sniper routes (state lives in D1; the DO owns detection) ----
+      if (path === '/api/sniper/feed') {
+        const { results } = env.SNIPE_DB
+          ? await env.SNIPE_DB.prepare('SELECT * FROM sniper_feed ORDER BY detected_at DESC LIMIT 50').all()
+          : { results: [] };
+        return json({ ok: true, tokens: results || [] });
+      }
+      if (path === '/api/sniper/log') {
+        const { results } = env.SNIPE_DB
+          ? await env.SNIPE_DB.prepare('SELECT * FROM sniper_log ORDER BY id DESC LIMIT 100').all()
+          : { results: [] };
+        return json({ ok: true, log: results || [] });
+      }
+      if (path === '/api/sniper/settings' && req.method === 'GET') {
+        const settings = await getSettings(env);
+        const out: Record<string, string> = {};
+        for (const k of SNIPER_ALLOWED) out[k] = settings[k];
+        let status: any = { wsConnected: false, lastPollAt: null };
+        const stub = sniperStub(env);
+        if (stub) {
+          try {
+            const r = await stub.fetch(new Request('https://sniper/status', { method: 'GET' }));
+            status = await r.json();
+          } catch { /* DO unreachable — status unknown, D1 feed still works */ }
+        }
+        return json({ ok: true, settings: out, status });
+      }
+      if (path === '/api/sniper/settings' && req.method === 'POST') {
+        const b: any = await req.json().catch(() => ({}));
+        const patch: Record<string, string> = {};
+        for (const k of SNIPER_ALLOWED) if (b[k] !== undefined) patch[k] = String(b[k]);
+        await setSettings(env, patch);
+        const stub = sniperStub(env);
+        if (stub && patch.sniper_enabled === '1') {
+          try { await stub.fetch(new Request('https://sniper/connect', { method: 'POST' })); } catch { /* best effort */ }
+        }
+        return json({ ok: true, settings: await getSettings(env) });
+      }
+      if (path === '/api/sniper/test' && req.method === 'POST') {
+        const b: any = await req.json().catch(() => ({}));
+        const forceBuy = b.forceBuy === true;
+        const settings = await getSettings(env);
+        // 1) Force one detection cycle through the fallback poll path (DO alarm path).
+        let detected = 0; let detectPath = 'poll'; let detectError = '';
+        const stub = sniperStub(env);
+        if (stub) {
+          try {
+            const r = await stub.fetch(new Request('https://sniper/detect', { method: 'POST' }));
+            const d: any = await r.json();
+            detected = num(d?.detected, 0);
+          } catch (e: any) { detectError = e?.message || 'SniperRoom unreachable'; }
+        } else {
+          detectError = 'SniperRoom DO binding is not configured on this Worker';
+        }
+        // 2) Optional forced paper buy of the newest just-listed pump token.
+        let bought: any = null;
+        if (forceBuy) {
+          if (settings.kill_switch === '1') return err('Kill switch is ON — sniper test buy refused.', 400);
+          if (!env.SNIPE_DB) return err('Sniper test buy needs D1.', 400);
+          const { results } = await env.SNIPE_DB.prepare('SELECT * FROM sniper_feed ORDER BY detected_at DESC LIMIT 5').all();
+          const held = new Set((await getPositions(env, 'open')).map((p) => p.mint));
+          const pick = (results || []).find((t: any) => t.price_usd > 0 && !held.has(t.mint));
+          if (!pick) return json({ ok: false, detected, detectPath, error: 'No buyable just-listed pump token in the feed yet — run the test again after the next poll.', detectError: detectError || undefined }, 400);
+          try {
+            const r = await doBuy(env, {
+              symbol: pick.symbol, name: pick.name, mint: pick.mint, chain: 'solana', source: 'pumpfun',
+              priceUsd: pick.price_usd, amountUsd: num(settings.sniper_buy_usd, 1),
+              alphaSymbol: null, pairAddress: null,
+            });
+            bought = { positionId: r.positionId, symbol: pick.symbol, entry: r.entry, qty: r.qty, mint: pick.mint };
+            await sniperLog(env, String(pick.mint), String(pick.symbol), 'BOUGHT', `Sniper test forced paper buy $${num(settings.sniper_buy_usd, 1)} @ $${r.entry} (position #${r.positionId}).`, 'test');
+          } catch (e: any) {
+            return json({ ok: false, detected, detectPath, error: `Test buy failed: ${e?.message || 'unknown error'}`, detectError: detectError || undefined }, 400);
+          }
+        }
+        const feed = env.SNIPE_DB
+          ? (await env.SNIPE_DB.prepare('SELECT * FROM sniper_feed ORDER BY detected_at DESC LIMIT 10').all()).results
+          : [];
+        return json({ ok: true, detected, detectPath, detectError: detectError || undefined, bought, feed: feed || [] });
       }
 
       if (path === '/api/scanner/solana') return json(await scanSolana(url));
@@ -1032,7 +1295,7 @@ export default {
 
       if (path === '/api/settings' && req.method === 'POST') {
         const b: any = await req.json().catch(() => ({}));
-        const allowed = ['trade_size_usd', 'sl_pct', 'tp1_pct', 'tp1_sell_pct', 'tp2_pct', 'max_positions', 'daily_loss_limit_usd', 'auto_trade', 'live_max_trade_usd', 'live_daily_loss_usd', 'max_price_impact_pct'];
+        const allowed = ['trade_size_usd', 'sl_pct', 'tp1_pct', 'tp1_sell_pct', 'tp2_pct', 'max_positions', 'daily_loss_limit_usd', 'auto_trade', 'live_max_trade_usd', 'live_daily_loss_usd', 'max_price_impact_pct', ...SNIPER_ALLOWED];
         const patch: Record<string, string> = {};
         for (const k of allowed) if (b[k] !== undefined) patch[k] = String(b[k]);
         await setSettings(env, patch);
@@ -1059,7 +1322,7 @@ export default {
       }
 
       if (path === '/' || path === '/api') {
-        return json({ ok: true, name: 'Snipe Spirit (Cloudflare)', version: '3.0.0', endpoints: ['/api/health', '/api/state', '/api/scanner/solana', '/api/scanner/alpha', '/api/buy', '/api/sell', '/api/close', '/api/tick', '/api/mode', '/api/settings', '/api/killswitch', '/api/reset'] });
+        return json({ ok: true, name: 'Snipe Spirit (Cloudflare)', version: '4.0.0', endpoints: ['/api/health', '/api/state', '/api/scanner/solana', '/api/scanner/alpha', '/api/buy', '/api/sell', '/api/close', '/api/tick', '/api/mode', '/api/settings', '/api/killswitch', '/api/reset', '/api/analytics', '/api/watchlist', '/api/safety', '/api/sniper/feed', '/api/sniper/log', '/api/sniper/settings', '/api/sniper/test'] });
       }
       return err('Not found', 404);
     } catch (e: any) {
