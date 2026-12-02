@@ -69,16 +69,30 @@ function mapPair(p: any): LiveQuote {
 
 /** Fetch live quotes for a list of token mints (Solana or EVM addresses).
  *  Returns a map keyed by lowercase mint. Mints with no DexScreener pair
- *  are simply absent — callers fall back to the Worker's last price. */
+ *  are simply absent — callers fall back to the Worker's last price.
+ *  Each chunk has a 6s timeout: a hung request must never stall the 10s
+ *  loop forever (a stuck fetch used to leave the "LIVE" age counting up
+ *  while no new price ever landed). */
 export async function fetchLiveQuotes(mints: string[]): Promise<LiveQuoteMap> {
   const clean = [...new Set(mints.filter(Boolean).map((m) => m.trim()))];
   const out: LiveQuoteMap = {};
   for (let i = 0; i < clean.length; i += BATCH_SIZE) {
     const chunk = clean.slice(i, i + BATCH_SIZE);
-    const r = await fetch(`${DEX_TOKENS}${encodeURIComponent(chunk.join(','))}`, {
-      headers: { Accept: 'application/json' },
-    });
-    if (!r.ok) throw new Error(`DexScreener unreachable (${r.status})`);
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 6000);
+    let r: Response;
+    try {
+      r = await fetch(`${DEX_TOKENS}${encodeURIComponent(chunk.join(','))}`, {
+        headers: { Accept: 'application/json' },
+        signal: ctl.signal,
+      });
+    } catch (e: any) {
+      if (e?.name === 'AbortError') throw new Error('DexScreener timed out (6s)');
+      throw e;
+    } finally {
+      clearTimeout(t);
+    }
+    if (!r.ok) throw new Error(`DexScreener ${r.status}${r.status === 429 ? ' — rate-limited' : ''}`);
     const d = await r.json();
     const byMint: Record<string, any[]> = {};
     for (const p of d?.pairs || []) {
