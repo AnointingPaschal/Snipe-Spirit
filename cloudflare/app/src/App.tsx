@@ -141,6 +141,11 @@ export default function App() {
   const [sniperLoading, setSniperLoading] = useState(false);
   const [sniperBusy, setSniperBusy] = useState(false);
   const [sniperSaving, setSniperSaving] = useState(false);
+  // Sniper log filter — 'ALL' or one event type. BOUGHT rows are buried
+  // within seconds by the ~2/sec detection stream, so filtering fetches
+  // that event type directly from the Worker instead of paging the UI.
+  const [logFilter, setLogFilter] = useState<string>('ALL');
+  const logFilterRef = useRef<string>('ALL');
 
   // Settings form
   const [form, setForm] = useState<Settings>(DEFAULT_SETTINGS);
@@ -193,16 +198,32 @@ export default function App() {
   const loadSniper = useCallback(async () => {
     setSniperLoading(true);
     try {
-      const [f, l, s] = await Promise.allSettled([api.sniperFeed(), api.sniperLog(), api.sniperSettings()]);
+      const f = logFilterRef.current;
+      const [feedRes, logRes, s] = await Promise.allSettled([
+        api.sniperFeed(),
+        api.sniperLog({ event: f, limit: 50 }),
+        api.sniperSettings(),
+      ]);
       // Defence in depth: one row per mint (latest wins) even if the API
       // ever returns a repeated mint.
-      if (f.status === 'fulfilled') setSniperFeed(dedupeByMint(f.value?.tokens || []));
-      if (l.status === 'fulfilled') setSniperLog(l.value?.log || []);
+      if (feedRes.status === 'fulfilled') setSniperFeed(dedupeByMint(feedRes.value?.tokens || []));
+      if (logRes.status === 'fulfilled') setSniperLog(logRes.value?.log || []);
       // Sniper SETTINGS come from /api/state (see loadState) — this route is
       // only used for the Durable Object connection status. The form must
       // never silently fall back to local defaults if a fetch fails.
       if (s.status === 'fulfilled' && s.value?.status) setSniperStatus(s.value.status);
     } catch { /* sniper panel shows its own empty state */ }
+    finally { setSniperLoading(false); }
+  }, []);
+
+  const changeLogFilter = useCallback(async (f: string) => {
+    setLogFilter(f);
+    logFilterRef.current = f;
+    setSniperLoading(true);
+    try {
+      const d = await api.sniperLog({ event: f, limit: 50 });
+      setSniperLog(d?.log || []);
+    } catch { /* log keeps its previous rows */ }
     finally { setSniperLoading(false); }
   }, []);
 
@@ -446,6 +467,8 @@ export default function App() {
             status={sniperStatus} loading={sniperLoading} busy={sniperBusy} saving={sniperSaving}
             onRefresh={loadSniper} onSave={saveSniper} onTest={(fb) => runSniperTest(fb)} onBuy={buySniperToken}
             isLive={isLive} killOn={killOn} sniperOn={sniperOn} wsLive={wsLive}
+            logFilter={logFilter} onLogFilter={changeLogFilter}
+            maxPositions={state?.settings?.max_positions}
           />
         )}
         {!loading && tab === 'scanner' && (
@@ -647,12 +670,13 @@ function HomeTab({ state, analytics, equitySeries, killOn, onToggleKill, onGo, i
 }
 
 /* -------------------------------------------------------------- Sniper */
-function SniperTab({ feed, log, settings, setSettings, status, loading, busy, saving, onRefresh, onSave, onTest, onBuy, isLive, killOn, sniperOn, wsLive }: {
+function SniperTab({ feed, log, settings, setSettings, status, loading, busy, saving, onRefresh, onSave, onTest, onBuy, isLive, killOn, sniperOn, wsLive, logFilter, onLogFilter, maxPositions }: {
   feed: SniperToken[]; log: SniperLogEntry[]; settings: SniperSettings; setSettings: (s: SniperSettings) => void;
   status: { wsConnected?: boolean; lastPollAt?: string | null; lastPollCount?: number } | null;
   loading: boolean; busy: boolean; saving: boolean;
   onRefresh: () => void; onSave: () => void; onTest: (forceBuy: boolean) => void; onBuy: (t: SniperToken) => void;
   isLive: boolean; killOn: boolean; sniperOn: boolean; wsLive: boolean;
+  logFilter: string; onLogFilter: (f: string) => void; maxPositions?: string;
 }) {
   const field = (key: keyof SniperSettings, label: string, suffix: string) => (
     <label className="block bg-panel p-4">
@@ -727,6 +751,10 @@ function SniperTab({ feed, log, settings, setSettings, status, loading, busy, sa
             {sniperOn ? 'ON' : 'OFF'}
           </button>
         </label>
+        <p className="mt-3 bg-panel p-4 text-xs leading-relaxed text-muted">
+          Max open positions: <b className="text-main">{maxPositions || '5'}</b> — enforced by the auto-trader across all sources.
+          Change it in Settings (it is not a sniper-only value, so it is shown here read-only, never edited twice).
+        </p>
         <button onClick={onSave} disabled={saving} className="btn btn-green mt-3 w-full py-4 text-base font-black transition active:scale-[0.98] disabled:opacity-60">
           {saving ? 'Saving…' : 'Save sniper settings'}
         </button>
@@ -775,11 +803,30 @@ function SniperTab({ feed, log, settings, setSettings, status, loading, busy, sa
 
       <section>
         <p className="mb-2 text-sm font-black">Sniper log</p>
+        <div className="mb-2 flex flex-wrap gap-1.5">
+          {['ALL', 'BOUGHT', 'DETECTED', 'SKIPPED', 'FILTERED', 'FAILED'].map((f) => (
+            <button key={f} onClick={() => onLogFilter(f)}
+              className={`px-2.5 py-1.5 text-[11px] font-black ${logFilter === f ? 'bg-blue text-white' : 'bg-panel text-muted ring-1 ring-line'}`}>
+              {f === 'ALL' ? 'All' : f.charAt(0) + f.slice(1).toLowerCase()}
+            </button>
+          ))}
+        </div>
+        <p className="mb-2 text-[11px] text-muted">
+          {logFilter === 'ALL'
+            ? 'Latest events — detections stream in fast, so buys scroll away quickly; filter “Bought” to see every buy.'
+            : `Latest ${logFilter.charAt(0) + logFilter.slice(1).toLowerCase()} events — fetched live from the Worker, newest first.`}
+        </p>
         {log.length === 0 ? (
-          <div className="panel p-5 text-center text-sm text-muted">No sniper events yet — detections, filters, skips and buys will be logged here with their reason.</div>
+          <div className="panel p-5 text-center text-sm text-muted">
+            {logFilter === 'BOUGHT'
+              ? 'No buys logged yet — when the sniper buys, the price and position number appear here.'
+              : logFilter === 'ALL'
+                ? 'No sniper events yet — detections, filters, skips and buys will be logged here with their reason.'
+                : `No ${logFilter.toLowerCase()} events logged yet.`}
+          </div>
         ) : (
           <div className="space-y-2">
-            {log.slice(0, 20).map((e) => (
+            {log.map((e) => (
               <div key={e.id} className="panel p-3.5">
                 <div className="flex items-center gap-2">
                   <span className={` px-2 py-0.5 text-[10px] font-black ${
