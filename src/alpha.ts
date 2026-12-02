@@ -12,14 +12,10 @@ import type { DiscoveredPool } from './types.js';
  *
  * Alpha tokens have no Solana mint, so they are tagged source='alpha' and
  * chain='alpha', with outputMint `alpha:<tokenId>` (see discovery.ts).
- * They can only be PAPER traded by this bot: live Alpha trading needs
- * Binance API keys (BINANCE_API_KEY / BINANCE_API_SECRET) and is NOT
- * implemented — index.ts refuses live Alpha trades (see ALPHA_LIVE_GATE).
- *
- * TODO (live Alpha): implement signed Binance Alpha order placement
- * (POST /bapi/defi/v1/private/alpha-trade/order) behind BINANCE_API_KEY /
- * BINANCE_API_SECRET env vars, spot-only, withdrawals OFF. Never put keys
- * in chat or in code.
+ * Paper Alpha never touches an exchange. LIVE Alpha trades on Binance Spot
+ * via src/alphaLive.ts (signed REST), gated by LIVE_TRADING + LIVE_ALPHA +
+ * Binance keys — see config.ts. Spot symbol = <BASE>USDT, verified against
+ * exchangeInfo before any order; unlisted tokens are skipped, never guessed.
  */
 
 const ALPHA_BASE = 'https://www.binance.com';
