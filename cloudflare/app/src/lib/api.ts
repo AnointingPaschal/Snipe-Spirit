@@ -46,6 +46,19 @@ export const api = {
     return r.json();
   },
   reset: () => req('/api/reset', { method: 'POST' }),
+  analytics: () => req('/api/analytics'),
+  watchlist: () => req('/api/watchlist'),
+  watchAdd: (body: Record<string, unknown>) => req('/api/watchlist', { method: 'POST', body: JSON.stringify(body) }),
+  watchRemove: (mint: string) => req(`/api/watchlist?mint=${encodeURIComponent(mint)}`, { method: 'DELETE' }),
+  safety: (params: { mint?: string; pairAddress?: string }) => {
+    const q = new URLSearchParams(params as Record<string, string>).toString();
+    return req(`/api/safety?${q}`);
+  },
+  sniperFeed: () => req('/api/sniper/feed'),
+  sniperLog: () => req('/api/sniper/log'),
+  sniperSettings: () => req('/api/sniper/settings'),
+  saveSniperSettings: (patch: object) => req('/api/sniper/settings', { method: 'POST', body: JSON.stringify(patch) }),
+  sniperTest: (body: Record<string, unknown> = {}) => req('/api/sniper/test', { method: 'POST', body: JSON.stringify(body) }),
 };
 
 // Direct DexScreener fallback (public, CORS-open) when the Worker is down.
