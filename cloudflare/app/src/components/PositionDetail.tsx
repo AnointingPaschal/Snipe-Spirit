@@ -6,7 +6,7 @@
 // /api/safety. Nothing is invented.
 import { useEffect, useState } from 'react';
 import { Check, Copy, ExternalLink, Loader2, ShieldAlert, ShieldCheck, TrendingDown, TrendingUp, X } from 'lucide-react';
-import { api, fmtCompact, fmtPct, fmtPrice, fmtUsd, timeAgo, truncateMint } from '../lib/api';
+import { api, dexPairAddressForMint, fmtCompact, fmtPct, fmtPrice, fmtUsd, geckoOhlcvDirect, timeAgo, truncateMint } from '../lib/api';
 import type { LiveQuote } from '../lib/livePrices';
 import type { Position, SafetyCheck } from '../lib/types';
 import { ProgressBar, Sparkline } from './charts';
@@ -45,11 +45,15 @@ export default function PositionDetail({
   // Live price: DexScreener quote first, then the Worker's last tick price,
   // then the entry price. P&L is recomputed from that price every render,
   // so it moves as the quote updates — no waiting for the 1-minute cron.
+  // Cost basis is entry price × REMAINING qty — the original amount is too
+  // big after a partial TP1 sell halves the qty (CURL: +152% vs entry,
+  // not +26% against the original $1).
   const livePrice = quote && quote.priceUsd > 0 ? quote.priceUsd : (position.last_price ?? position.entry_price);
   const priceIsLive = Boolean(quote && quote.priceUsd > 0);
+  const cost = position.entry_price * position.qty;
   const holdingValue = livePrice * position.qty;
-  const pnl = holdingValue - position.amount_usd;
-  const pnlPct = position.amount_usd ? (pnl / position.amount_usd) * 100 : 0;
+  const pnl = holdingValue - cost;
+  const pnlPct = cost ? (pnl / cost) * 100 : 0;
 
   const pairAddress = quote?.pairAddress || position.pair_address || null;
   const sourceLabel = position.source === 'alpha' ? 'Binance Alpha' : position.source === 'pumpfun' ? 'pump.fun' : 'Solana';
@@ -57,20 +61,39 @@ export default function PositionDetail({
   useEffect(() => {
     let alive = true;
     (async () => {
-      try {
-        if (position.source === 'alpha' && position.alpha_symbol) {
+      // Alpha: Worker klines only (Binance's Alpha endpoint is not
+      // callable directly from a browser).
+      if (position.source === 'alpha' && position.alpha_symbol) {
+        try {
           const d = await api.klines(position.alpha_symbol);
           if (alive && d?.closes?.length > 1) setCloses(d.closes);
           else if (alive) setChartNote('No chart data for this Alpha token yet.');
-        } else if (pairAddress) {
-          const d = await api.ohlcv(pairAddress);
-          if (alive && d?.closes?.length > 1) setCloses(d.closes);
-          else if (alive) setChartNote('No chart history for this pair yet.');
-        } else {
-          setChartNote('No chart history for this token yet.');
+        } catch {
+          if (alive) setChartNote('Chart unavailable — the Worker could not reach Binance for this token.');
         }
+        return;
+      }
+      // Solana: resolve the pair (pump.fun positions store none), then try
+      // the Worker's OHLCV, then GeckoTerminal directly from this device —
+      // GeckoTerminal rate-limits the Worker's egress IP (HTTP 429), which
+      // used to leave every fresh token chartless even though the data exists.
+      let pair = pairAddress;
+      if (!pair) {
+        try { pair = await dexPairAddressForMint(position.mint); } catch { /* no pair found */ }
+      }
+      if (!pair) {
+        if (alive) setChartNote('No trading pair found for this token yet — it may be too new for a chart.');
+        return;
+      }
+      try {
+        const d = await api.ohlcv(pair);
+        if (alive && d?.closes?.length > 1) { setCloses(d.closes); return; }
+      } catch { /* fall through to the direct fetch */ }
+      try {
+        const closes = await geckoOhlcvDirect(pair);
+        if (alive) setCloses(closes);
       } catch {
-        if (alive) setChartNote('Chart unavailable right now.');
+        if (alive) setChartNote('Chart unavailable — GeckoTerminal did not respond from the Worker or your device. Try again in a minute.');
       }
     })();
     (async () => {
@@ -159,7 +182,7 @@ export default function PositionDetail({
 
         <div className="mt-4 rounded-lg bg-panel p-3 ring-1 ring-line">
           {closes ? <Sparkline data={closes} height={96} /> : <p className="py-8 text-center text-sm text-muted">{chartNote || 'Loading chart…'}</p>}
-          <p className="mt-1 text-center text-[11px] text-muted">Last 48 candles · live pair data</p>
+          <p className="mt-1 text-center text-[11px] text-muted">Last 48 minutes · live pair data</p>
         </div>
 
         <div className="mt-4 grid grid-cols-3 gap-2 text-center">
