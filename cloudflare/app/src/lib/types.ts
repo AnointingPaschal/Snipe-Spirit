@@ -40,6 +40,8 @@ export interface Position {
   created_at: string;
   last_price?: number | null;
   pnl_usd?: number | null;
+  pair_address?: string | null;
+  alpha_symbol?: string | null;
 }
 
 export interface Trade {
