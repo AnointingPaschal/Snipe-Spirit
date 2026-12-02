@@ -13,6 +13,50 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: "*" } });
 app.use(express.static('public'));
+app.use(express.json());
+
+// ---- Live status (v3) ----
+// Booleans/numbers only — never key values, never a secret.
+const KILL_SWITCH_FILE = path.join(__dirname, 'kill.switch');
+const BOT_POSITIONS_FILE = path.join(__dirname, 'positions.json');
+function liveStatus() {
+  const dryRun = (process.env.DRY_RUN ?? 'true').toLowerCase() !== 'false';
+  const liveTrading = (process.env.LIVE_TRADING ?? 'false').toLowerCase() === 'true' && !dryRun;
+  let dailyLossUsd = 0;
+  try {
+    const raw = JSON.parse(fs.readFileSync(BOT_POSITIONS_FILE, 'utf8'));
+    const today = new Date().toISOString().slice(0, 10);
+    for (const p of (raw.positions || [])) {
+      if (p.status === 'CLOSED' && p.closedAt && new Date(p.closedAt).toISOString().slice(0, 10) === today && typeof p.pnlUsd === 'number' && p.pnlUsd < 0) dailyLossUsd += -p.pnlUsd;
+      if (typeof p.realizedPnlUsd === 'number' && p.realizedPnlUsd < 0 && p.realizedAt && new Date(p.realizedAt).toISOString().slice(0, 10) === today) dailyLossUsd += -p.realizedPnlUsd;
+    }
+  } catch (e) { /* no positions file yet — loss is 0 */ }
+  return {
+    dryRun,
+    liveTrading,
+    solanaKeyConfigured: !!process.env.SOLANA_PRIVATE_KEY,
+    binanceKeyConfigured: !!(process.env.BINANCE_API_KEY && process.env.BINANCE_API_SECRET),
+    killSwitch: (process.env.LIVE_KILL_SWITCH ?? '0') === '1' || fs.existsSync(KILL_SWITCH_FILE),
+    dailyLossUsd: Math.round(dailyLossUsd * 100) / 100,
+    dailyLossLimitUsd: Number(process.env.LIVE_DAILY_LOSS_USD ?? (liveTrading ? 20 : 200)),
+    tradeSizeUsd: Number(process.env.TRADE_AMOUNT_USD ?? 1)
+  };
+}
+app.get('/api/live-status', (req, res) => res.json({ ok: true, ...liveStatus() }));
+
+// Kill switch: creates/removes kill.switch in the repo root. Paper-safe —
+// it only pauses BUYING; SL/TP exits still run. Body: { enabled: true|false }
+app.post('/api/killswitch', (req, res) => {
+  try {
+    const enabled = req.body && req.body.enabled === true;
+    if (enabled) fs.writeFileSync(KILL_SWITCH_FILE, `paused by dashboard at ${new Date().toISOString()}\n`);
+    else if (fs.existsSync(KILL_SWITCH_FILE)) fs.unlinkSync(KILL_SWITCH_FILE);
+    io.emit('live_status', liveStatus());
+    res.json({ ok: true, killSwitch: enabled });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: e.message });
+  }
+});
 
 const DEV_WALLET_ADDRESS = new PublicKey("6v2kE3Ds9jcmEu7hR26iBpW9cU3Ax5UaK98pUKJ5U7d8");
 
