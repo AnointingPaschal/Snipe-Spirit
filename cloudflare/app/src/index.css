@@ -5,7 +5,12 @@
 html, body, #root { height: 100%; }
 
 body {
-  background: #0B0E11;
+  background:
+    radial-gradient(900px 500px at 15% -10%, rgba(124, 108, 255, 0.28), transparent 60%),
+    radial-gradient(800px 480px at 90% 0%, rgba(34, 211, 238, 0.18), transparent 60%),
+    radial-gradient(700px 600px at 50% 110%, rgba(124, 108, 255, 0.16), transparent 60%),
+    #070B1A;
+  background-attachment: fixed;
   color: #FFFFFF;
   font-family: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -14,10 +19,32 @@ body {
 
 * { -webkit-tap-highlight-color: transparent; }
 
-/* Thin scrollbars for the feed lists */
 *::-webkit-scrollbar { width: 4px; height: 4px; }
-*::-webkit-scrollbar-thumb { background: #2B3139; border-radius: 4px; }
+*::-webkit-scrollbar-thumb { background: #2A3565; border-radius: 4px; }
 
 input[type='number']::-webkit-outer-spin-button,
 input[type='number']::-webkit-inner-spin-button { -webkit-appearance: none; }
 input[type='number'] { -moz-appearance: textfield; appearance: textfield; }
+
+/* Glass card — translucent, subtle border, backdrop blur */
+.glass {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.03));
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+/* Luminous gradient CTA */
+.btn-gradient {
+  background: linear-gradient(135deg, #7C6CFF, #22D3EE);
+  color: #070B1A;
+  box-shadow: 0 6px 24px rgba(124, 108, 255, 0.45);
+}
+.btn-gradient:hover { filter: brightness(1.08); }
+
+/* Skeleton shimmer */
+.skeleton {
+  background: linear-gradient(90deg, rgba(255,255,255,0.05) 25%, rgba(255,255,255,0.12) 50%, rgba(255,255,255,0.05) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.6s linear infinite;
+}
