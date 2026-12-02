@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity as ActivityIcon, Bookmark, Briefcase, Home as HomeIcon, Loader2, OctagonX,
   Power, Radar, RefreshCw, Search, Settings as SettingsIcon, ShieldAlert, TrendingDown,
@@ -50,7 +50,7 @@ function TokenLogo({ token, size = 44 }: { token: Token | WatchItem | SniperToke
         src={iconUrl}
         alt=""
         style={{ width: size, height: size }}
-        className="shrink-0 rounded-full bg-white/10 object-cover"
+        className="shrink-0 bg-panel object-cover"
         onError={() => setBroken(true)}
         onLoad={() => setLoaded(true)}
       />
@@ -59,15 +59,51 @@ function TokenLogo({ token, size = 44 }: { token: Token | WatchItem | SniperToke
   return (
     <div
       style={{ width: size, height: size }}
-      className="flex shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-violet to-cyan text-lg font-black text-abyss"
+      className="flex shrink-0 items-center justify-center bg-green text-lg font-black text-black"
     >
       {(token.symbol || '?').slice(0, 1)}
     </div>
   );
 }
 
+/* Matrix rain — original canvas effect, subtle, off when reduced motion. */
+function MatrixRain() {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const resize = () => { canvas.width = window.innerWidth; canvas.height = window.innerHeight; };
+    resize();
+    const letters = '010101XYZSYS'.split('');
+    const fontSize = 12;
+    let drops: number[] = [];
+    const initDrops = () => { drops = Array(Math.floor(canvas.width / fontSize)).fill(1); };
+    initDrops();
+    const draw = () => {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.05)';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#00ff41';
+      ctx.font = fontSize + 'px monospace';
+      for (let i = 0; i < drops.length; i++) {
+        const text = letters[Math.floor(Math.random() * letters.length)];
+        ctx.fillText(text, i * fontSize, drops[i] * fontSize);
+        if (drops[i] * fontSize > canvas.height && Math.random() > 0.975) drops[i] = 0;
+        drops[i]++;
+      }
+    };
+    const t = setInterval(draw, 50);
+    const onResize = () => { resize(); initDrops(); };
+    window.addEventListener('resize', onResize);
+    return () => { clearInterval(t); window.removeEventListener('resize', onResize); };
+  }, []);
+  return <canvas id="matrix-bg" ref={ref} aria-hidden />;
+}
+
 function Skeleton({ className = '' }: { className?: string }) {
-  return <div className={`skeleton rounded-2xl ${className}`} />;
+  return <div className={`skeleton ${className}`} />;
 }
 
 function ageSeconds(iso: string): number {
@@ -109,12 +145,12 @@ export default function App() {
   // for the Worker/API itself being unreachable (stateError).
   const healthDown = Object.entries(health).filter(([, v]) => v === 'down').map(([k]) => k);
   const healthStatus = stateError
-    ? { label: 'API DOWN', tone: 'bg-rose/20 text-rose', dot: 'bg-rose animate-pulseDot' }
+    ? { label: 'API DOWN', tone: 'bg-red/20 text-red', dot: 'bg-red animate-pulseDot' }
     : healthDown.length === 0
-      ? { label: 'API OK', tone: 'bg-white/[0.06] text-white', dot: 'bg-cyan animate-pulseDot' }
+      ? { label: 'API OK', tone: 'bg-panel text-main', dot: 'bg-blue animate-pulseDot' }
       : healthDown.length === 1
-        ? { label: `${HEALTH_LABELS[healthDown[0]] || healthDown[0]} down`, tone: 'bg-amber-400/20 text-amber-300', dot: 'bg-amber-400' }
-        : { label: `${healthDown.length} feeds down`, tone: 'bg-amber-400/20 text-amber-300', dot: 'bg-amber-400' };
+        ? { label: `${HEALTH_LABELS[healthDown[0]] || healthDown[0]} down`, tone: 'bg-yellow/20 text-yellow', dot: 'bg-yellow' }
+        : { label: `${healthDown.length} feeds down`, tone: 'bg-yellow/20 text-yellow', dot: 'bg-yellow' };
 
   // Scanner
   const [scanSource, setScanSource] = useState<'solana' | 'alpha'>('solana');
@@ -334,46 +370,68 @@ export default function App() {
   const wsLive = sniperStatus?.wsConnected === true;
 
   return (
-    <div className="min-h-full text-white">
-      {/* Aurora glow orbs */}
-      <div className="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden>
-        <div className="absolute -top-24 left-1/4 h-72 w-72 animate-floaty rounded-full bg-violet/25 blur-3xl" />
-        <div className="absolute right-0 top-1/3 h-64 w-64 animate-floaty rounded-full bg-cyan/20 blur-3xl" style={{ animationDelay: '2s' }} />
-      </div>
-      <div className="relative mx-auto max-w-[720px] px-4 pb-36 pt-5">
-        <header className="flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-violet to-cyan text-xl font-black text-abyss shadow-glow">S</div>
-            <div>
-              <h1 className="bg-gradient-to-r from-white via-violet-200 to-cyan-200 bg-clip-text text-lg font-black leading-none tracking-tight text-transparent">SNIPE SPIRIT</h1>
-              <p className="mt-1 text-[11px] font-bold uppercase tracking-widest text-muted">Aurora · pump.fun sniper · Cloudflare</p>
+    <div className="min-h-full text-main">
+      <MatrixRain />
+      <div className="relative w-full">
+        <div className="header-container">
+          <div className="brand-row">
+            <div className="brand-area">
+              <div className="brand"><Crosshair size={22} /> Snipe Spirit</div>
+              <select
+                className="network-select"
+                value="SOL"
+                onChange={(e) => { if (e.target.value !== 'SOL') setToast('BSC / ETH trading is not wired into this Cloudflare build — Solana only.'); }}
+                aria-label="Active network"
+              >
+                <option value="SOL">◎ SOLANA (SVM)</option>
+                <option value="BSC">⟠ BINANCE (EVM)</option>
+                <option value="ETH">Ξ ETHEREUM (EVM)</option>
+              </select>
+            </div>
+            <div className="tab-nav">
+              {TABS.map(({ id, label, icon: Icon }) => {
+                const active = tab === id;
+                const badge = id === 'positions' ? state?.positions?.length || 0 : id === 'sniper' ? sniperFeed.length : 0;
+                return (
+                  <button key={id} onClick={() => setTab(id)} aria-label={label} className={`tab-btn ${active ? 'active' : ''}`}>
+                    <Icon size={15} strokeWidth={active ? 2.5 : 2} />
+                    {label}
+                    {badge > 0 && <span className="tab-badge">{badge > 99 ? '99+' : badge}</span>}
+                  </button>
+                );
+              })}
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            <button onClick={() => setModeSheetOpen(true)} aria-label="Trading mode"
-              className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-black tracking-wide ${isLive ? 'bg-rose text-white' : 'bg-mint text-abyss'}`}>
-              <span className="h-2 w-2 animate-pulseDot rounded-full bg-white" />
-              {isLive ? '● LIVE' : '● PAPER'}
-            </button>
-            <span
-              title={Object.entries(health).map(([k, v]) => `${HEALTH_LABELS[k] || k}: ${v}`).join(' · ') || 'Worker status unknown'}
-              className={`hidden items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-bold ring-1 ring-line sm:flex ${healthStatus.tone}`}
-            >
-              <span className={`h-2 w-2 rounded-full ${healthStatus.dot}`} />
-              {healthStatus.label}
-            </span>
+          <div className="top-bar">
+            <div className="balances">
+              <div>Paper balance: <span className="bal-val">{state ? fmtUsd(state.balance) : '—'}</span></div>
+              <div>Equity: <span className="bal-val">{state ? fmtUsd(state.equity) : '—'}</span></div>
+              <div>Open: <span className="bal-val">{state ? `${state.positions.length} / ${state.settings.max_positions}` : '—'}</span></div>
+            </div>
+            <div className="controls">
+              <button onClick={() => setModeSheetOpen(true)} aria-label="Trading mode" className={`btn ${isLive ? 'btn-red' : 'btn-green'}`}>
+                {isLive ? '● LIVE' : '● PAPER'}
+              </button>
+              <span
+                title={Object.entries(health).map(([k, v]) => `${HEALTH_LABELS[k] || k}: ${v}`).join(' · ') || 'Worker status unknown'}
+                className={`flex items-center gap-1.5 border border-line px-2.5 py-1.5 text-[11px] font-bold ${healthStatus.tone}`}
+              >
+                <span className={`h-2 w-2 ${healthStatus.dot}`} />
+                {healthStatus.label}
+              </span>
+            </div>
           </div>
-        </header>
+        </div>
         {lastUpdated && (
           <p className="mt-2 flex items-center gap-1.5 text-[11px] text-muted">
             <Clock size={12} /> Last updated {lastUpdated.toLocaleTimeString()} · auto-refreshes every 30s
-            <button onClick={() => { loadState(); loadAnalytics(); }} className="ml-1 font-bold text-cyan underline">Refresh now</button>
+            <button onClick={() => { loadState(); loadAnalytics(); }} className="ml-1 font-bold text-blue underline">Refresh now</button>
           </p>
         )}
 
         {stateError && (
-          <div className="mt-4 flex items-start gap-2 rounded-2xl bg-rose/15 p-3 text-sm text-white ring-1 ring-rose/30">
-            <ShieldAlert size={18} className="mt-0.5 shrink-0 text-rose" />
+          <div className="mt-4 flex items-start gap-2 bg-red/15 p-3 text-sm text-main ring-1 ring-red/30">
+            <ShieldAlert size={18} className="mt-0.5 shrink-0 text-red" />
             <span>{stateError} Paper balances and trades need the Worker — scanner search may still work directly.</span>
           </div>
         )}
@@ -418,30 +476,6 @@ export default function App() {
         )}
       </div>
 
-      <nav className="fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pb-4" style={{ paddingBottom: 'max(1rem, env(safe-area-inset-bottom))' }}>
-        <div className="glass flex w-full max-w-[720px] items-center justify-between rounded-full px-1.5 py-1.5 shadow-nav">
-          {TABS.map(({ id, label, icon: Icon }) => {
-            const active = tab === id;
-            const badge = id === 'positions' ? state?.positions?.length || 0 : id === 'sniper' ? sniperFeed.length : 0;
-            return (
-              <button
-                key={id}
-                onClick={() => setTab(id)}
-                aria-label={label}
-                className={`relative flex flex-1 flex-col items-center gap-0.5 rounded-full px-1 py-2 text-[10px] font-bold transition ${active ? 'bg-gradient-to-r from-violet to-cyan text-abyss shadow-glow' : 'text-white/70 hover:text-white'}`}
-              >
-                <span className="relative">
-                  <Icon size={19} strokeWidth={active ? 2.5 : 2} />
-                  {badge > 0 && (
-                    <span className="absolute -right-2.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-white px-1 text-[10px] font-black text-abyss">{badge > 99 ? '99+' : badge}</span>
-                  )}
-                </span>
-                {label}
-              </button>
-            );
-          })}
-        </div>
-      </nav>
 
       {selected && state && (
         <TokenSheet token={selected} settings={state.settings} isLive={isLive} onClose={() => setSelected(null)} onBought={(m) => { setToast(m); loadState(); loadAnalytics(); }} />
@@ -460,8 +494,8 @@ export default function App() {
 
       {toast && (
         <div className="fixed left-1/2 top-4 z-[60] w-[calc(100%-2rem)] max-w-[560px] -translate-x-1/2">
-          <div className="glass flex items-start gap-2 rounded-2xl p-3.5 text-sm font-semibold text-white shadow-lift">
-            <span className="mt-0.5 h-2.5 w-2.5 shrink-0 rounded-full bg-gradient-to-r from-violet to-cyan" />
+          <div className="term-toast flex items-start gap-2 text-sm font-semibold">
+            <span className="mt-0.5 h-2.5 w-2.5 shrink-0 bg-green" />
             <span className="flex-1">{toast}</span>
             <button onClick={() => setToast('')} aria-label="Dismiss"><X size={16} /></button>
           </div>
@@ -479,12 +513,12 @@ function HomeTab({ state, analytics, equitySeries, killOn, onToggleKill, onGo, i
   const winRate = analytics?.winRate ?? 0;
   const pf = analytics?.profitFactor ?? 0;
   return (
-    <div className="animate-fadeUp mt-5 space-y-4">
-      <section className={`rounded-3xl p-5 shadow-card ring-1 ${isLive ? 'bg-rose/20 ring-rose/40' : 'bg-gradient-to-br from-violet/30 to-cyan/20 ring-white/10'}`}>
+    <div className="animate-fadeUp mt-5 main-grid">
+      <section className={`span-2 p-5 ring-1 ${isLive ? 'bg-red/20 ring-red/40' : 'bg-panel ring-line'}`}>
         <div className="flex items-center justify-between gap-3">
           <div>
             <p className="text-2xl font-black tracking-tight">{isLive ? '● LIVE TRADING' : '● PAPER TRADING'}</p>
-            <p className="mt-1 text-xs leading-relaxed text-white/80">
+            <p className="mt-1 text-xs leading-relaxed text-main">
               {isLive
                 ? 'Real money is at risk. Buys and sells execute for real (Jupiter / Binance Spot). Switch back to paper any time — open live positions keep exiting for real.'
                 : 'Virtual $10,000 — no real money moves. Flip to live when you are ready, only after adding the Worker secrets.'}
@@ -495,23 +529,23 @@ function HomeTab({ state, analytics, equitySeries, killOn, onToggleKill, onGo, i
               </p>
             )}
           </div>
-          <button onClick={onOpenMode} className="shrink-0 rounded-full bg-white px-4 py-3 text-sm font-black text-abyss transition active:scale-[0.97]">
+          <button onClick={onOpenMode} className="shrink-0 bg-green px-4 py-3 text-sm font-black text-black transition active:scale-[0.97]">
             {isLive ? 'Switch to paper' : 'Go live…'}
           </button>
         </div>
       </section>
 
-      <section className="glass rounded-3xl p-5 shadow-card">
+      <section className="panel p-5">
         <div className="flex items-center justify-between">
           <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-muted">
             <Wallet size={14} /> {isLive ? 'Paper balance (virtual)' : 'Paper balance'}
           </p>
-          <span className="rounded-full bg-gradient-to-r from-violet to-cyan px-2 py-1 text-[10px] font-black uppercase tracking-wider text-abyss">Virtual $10,000 start</span>
+          <span className=" bg-green px-2 py-1 text-[10px] font-black uppercase tracking-wider text-black">Virtual $10,000 start</span>
         </div>
-        <p className="mt-2 bg-gradient-to-r from-white to-cyan-200 bg-clip-text text-4xl font-black tabular-nums text-transparent">{fmtUsd(state.balance)}</p>
+        <p className="mt-2 text-4xl font-black tabular-nums text-yellow">{fmtUsd(state.balance)}</p>
         <div className="mt-1 flex flex-wrap items-center gap-3 text-sm">
-          <span className="text-muted">Equity <b className="text-white">{fmtUsd(state.equity)}</b></span>
-          <span className={`flex items-center gap-1 font-bold ${(state.realizedPnl ?? 0) >= 0 ? 'text-mint' : 'text-rose'}`}>
+          <span className="text-muted">Equity <b className="text-main">{fmtUsd(state.equity)}</b></span>
+          <span className={`flex items-center gap-1 font-bold ${(state.realizedPnl ?? 0) >= 0 ? 'text-green' : 'text-red'}`}>
             {(state.realizedPnl ?? 0) >= 0 ? <TrendingUp size={15} /> : <TrendingDown size={15} />}
             {fmtUsd(state.realizedPnl ?? 0)} realised
           </span>
@@ -526,7 +560,7 @@ function HomeTab({ state, analytics, equitySeries, killOn, onToggleKill, onGo, i
             ['Win rate', `${winRate}%`],
             ['Daily loss', `${fmtUsd(state.dailyLoss)} / ${fmtUsd(Number(state.settings.daily_loss_limit_usd))}`],
           ].map(([label, value]) => (
-            <div key={label} className="rounded-2xl bg-white/[0.05] p-3">
+            <div key={label} className=" bg-panel p-3">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">{label}</p>
               <p className="mt-0.5 text-sm font-black">{value}</p>
             </div>
@@ -535,7 +569,7 @@ function HomeTab({ state, analytics, equitySeries, killOn, onToggleKill, onGo, i
       </section>
 
       {/* P&L analytics */}
-      <section className="glass rounded-3xl p-5">
+      <section className="panel p-5">
         <p className="text-sm font-black">P&amp;L analytics</p>
         {analytics && analytics.totalTrades > 0 ? (
           <div className="mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
@@ -549,7 +583,7 @@ function HomeTab({ state, analytics, equitySeries, killOn, onToggleKill, onGo, i
               ['Closed trades', `${analytics.totalTrades}`],
               ['Total P&L', fmtUsd(analytics.totalPnl)],
             ].map(([k, v]) => (
-              <div key={k} className="rounded-2xl bg-white/[0.05] px-3 py-2.5">
+              <div key={k} className=" bg-panel px-3 py-2.5">
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">{k}</p>
                 <p className="mt-0.5 font-black tabular-nums">{v}</p>
               </div>
@@ -560,28 +594,28 @@ function HomeTab({ state, analytics, equitySeries, killOn, onToggleKill, onGo, i
         )}
       </section>
 
-      <section className={`rounded-3xl p-5 shadow-card ring-1 ${killOn ? 'bg-rose/20 ring-rose/40' : 'glass'}`}>
+      <section className={` p-5 ring-1 ${killOn ? 'bg-red/20 ring-red/40' : 'panel'}`}>
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <span className={`flex h-11 w-11 items-center justify-center rounded-2xl ${killOn ? 'bg-white/20' : 'bg-gradient-to-br from-violet to-cyan text-abyss'}`}>
+            <span className={`flex h-11 w-11 items-center justify-center ${killOn ? 'bg-panel' : 'bg-green text-black'}`}>
               <Power size={22} />
             </span>
             <div>
               <p className="font-black">{killOn ? 'Auto-trading PAUSED' : isLive ? 'Auto-trading LIVE (real money)' : 'Auto-trading LIVE (paper)'}</p>
-              <p className="text-xs text-white/70">{killOn ? 'Kill switch is ON — no new buys, sniper paused, SL/TP engine paused.' : 'Worker checks open positions every minute for SL / TP.'}</p>
+              <p className="text-xs text-muted">{killOn ? 'Kill switch is ON — no new buys, sniper paused, SL/TP engine paused.' : 'Worker checks open positions every minute for SL / TP.'}</p>
             </div>
           </div>
           <button
             onClick={onToggleKill}
-            className={`relative h-8 w-14 shrink-0 rounded-full transition ${killOn ? 'bg-white' : 'bg-gradient-to-r from-violet to-cyan'}`}
+            className={`toggle ${killOn ? 'off-danger on' : 'on'}`}
             aria-label={killOn ? 'Resume auto-trading' : 'Pause auto-trading'}
           >
-            <span className={`absolute top-1 h-6 w-6 rounded-full bg-abyss transition-all ${killOn ? 'left-7' : 'left-1'}`} />
+            {killOn ? 'PAUSED' : 'LIVE'}
           </button>
         </div>
       </section>
 
-      <section className="glass rounded-3xl p-5">
+      <section className="panel p-5">
         <p className="text-sm font-black">Default trade rules</p>
         <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
           {[
@@ -590,26 +624,26 @@ function HomeTab({ state, analytics, equitySeries, killOn, onToggleKill, onGo, i
             ['Take-profit 1', `+${state.settings.tp1_pct}% · sells ${state.settings.tp1_sell_pct}%`],
             ['Take-profit 2', `+${state.settings.tp2_pct}% · sells rest`],
           ].map(([k, v]) => (
-            <div key={k} className="flex items-center justify-between rounded-xl bg-white/[0.05] px-3 py-2.5">
+            <div key={k} className="flex items-center justify-between bg-panel px-3 py-2.5">
               <span className="text-muted">{k}</span><b>{v}</b>
             </div>
           ))}
         </div>
         <div className="mt-4 grid grid-cols-2 gap-2">
-          <button onClick={() => onGo('sniper')} className="btn-gradient rounded-full py-3.5 text-sm font-black transition active:scale-[0.98]">
-            ⚡ Open pump.fun sniper
+          <button onClick={() => onGo('sniper')} className="btn btn-green py-3.5 text-sm font-black transition active:scale-[0.98]">
+            Open pump.fun sniper
           </button>
-          <button onClick={() => onGo('scanner')} className="rounded-full bg-white/10 py-3.5 text-sm font-black ring-1 ring-line transition active:scale-[0.98]">
+          <button onClick={() => onGo('scanner')} className=" bg-panel py-3.5 text-sm font-black ring-1 ring-line transition active:scale-[0.98]">
             Scan for trades →
           </button>
         </div>
       </section>
 
       {state.positions.length > 0 && (
-        <section>
+        <section className="span-2">
           <div className="mb-2 flex items-center justify-between">
             <p className="text-sm font-black">Open positions</p>
-            <button onClick={() => onGo('positions')} className="text-xs font-bold text-cyan">View all →</button>
+            <button onClick={() => onGo('positions')} className="text-xs font-bold text-blue">View all →</button>
           </div>
           <div className="space-y-2">
             {state.positions.slice(0, 3).map((p) => <PositionRow key={p.id} p={p} compact />)}
@@ -629,7 +663,7 @@ function SniperTab({ feed, log, settings, setSettings, status, loading, busy, sa
   isLive: boolean; killOn: boolean; sniperOn: boolean; wsLive: boolean;
 }) {
   const field = (key: keyof SniperSettings, label: string, suffix: string) => (
-    <label className="block rounded-2xl bg-white/[0.05] p-4">
+    <label className="block bg-panel p-4">
       <span className="text-xs font-bold uppercase tracking-wide text-muted">{label}</span>
       <span className="mt-1 flex items-center gap-2">
         <input type="number" min={0} value={settings[key]} onChange={(e) => setSettings({ ...settings, [key]: e.target.value })}
@@ -641,19 +675,19 @@ function SniperTab({ feed, log, settings, setSettings, status, loading, busy, sa
   return (
     <div className="animate-fadeUp mt-5 space-y-4">
       <div className="flex items-center justify-between">
-        <h2 className="flex items-center gap-2 text-xl font-black"><Zap size={20} className="text-cyan" /> pump.fun Sniper</h2>
-        <button onClick={onRefresh} className="flex items-center gap-1.5 rounded-full bg-white/[0.06] px-3 py-2 text-xs font-bold ring-1 ring-line" aria-label="Refresh sniper feed">
+        <h2 className="flex items-center gap-2 text-xl font-black"><Zap size={20} className="text-blue" /> pump.fun Sniper</h2>
+        <button onClick={onRefresh} className="flex items-center gap-1.5 bg-panel px-3 py-2 text-xs font-bold ring-1 ring-line" aria-label="Refresh sniper feed">
           <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Refresh
         </button>
       </div>
 
-      <section className="glass rounded-3xl p-5">
+      <section className="panel p-5">
         <div className="flex flex-wrap items-center gap-2">
-          <span className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-black ${sniperOn ? 'bg-mint/20 text-mint' : 'bg-white/10 text-muted'}`}>
-            <span className={`h-2 w-2 rounded-full ${sniperOn ? 'bg-mint animate-pulseDot' : 'bg-muted'}`} />
+          <span className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-black ${sniperOn ? 'bg-green/20 text-green' : 'bg-panel text-muted'}`}>
+            <span className={`h-2 w-2 ${sniperOn ? 'bg-green animate-pulseDot' : 'bg-muted'}`} />
             SNIPER {sniperOn ? 'ON' : 'OFF'}
           </span>
-          <span className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-black ${wsLive ? 'bg-cyan/20 text-cyan' : 'bg-violet/20 text-violet-200'}`}>
+          <span className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-black ${wsLive ? 'bg-blue/20 text-blue' : 'bg-blue/20 text-blue'}`}>
             {wsLive ? '● LIVE WS — same-second detection' : '◐ POLL FALLBACK — ~15s detection'}
           </span>
           {status?.lastPollAt && <span className="text-[11px] text-muted">Last poll {timeAgo(status.lastPollAt)} · {status.lastPollCount ?? 0} coins seen</span>}
@@ -665,22 +699,22 @@ function SniperTab({ feed, log, settings, setSettings, status, loading, busy, sa
           fallback ran. The cron tick is 1 minute and only handles exits + queued live snipes.
         </p>
         {killOn && (
-          <p className="mt-3 flex items-center gap-2 rounded-2xl bg-rose/15 p-3 text-xs font-bold text-white">
-            <OctagonX size={16} className="text-rose" /> Kill switch is ON — the sniper will not buy until you resume.
+          <p className="mt-3 flex items-center gap-2 bg-red/15 p-3 text-xs font-bold text-main">
+            <OctagonX size={16} className="text-red" /> Kill switch is ON — the sniper will not buy until you resume.
           </p>
         )}
         <div className="mt-3 flex gap-2">
-          <button onClick={() => onTest(false)} disabled={busy} className="flex-1 rounded-full bg-white/10 py-3 text-sm font-black ring-1 ring-line transition active:scale-[0.98] disabled:opacity-50">
+          <button onClick={() => onTest(false)} disabled={busy} className="flex-1 bg-panel py-3 text-sm font-black ring-1 ring-line transition active:scale-[0.98] disabled:opacity-50">
             {busy ? 'Running…' : 'Run detection cycle'}
           </button>
-          <button onClick={() => onTest(true)} disabled={busy} className="btn-gradient flex-1 rounded-full py-3 text-sm font-black transition active:scale-[0.98] disabled:opacity-50">
+          <button onClick={() => onTest(true)} disabled={busy} className="btn btn-green flex-1 py-3 text-sm font-black transition active:scale-[0.98] disabled:opacity-50">
             {busy ? 'Buying…' : 'Test: force paper buy'}
           </button>
         </div>
         <p className="mt-2 text-[11px] text-muted">Detection cycle forces one poll of pump.fun&apos;s newest coins. &ldquo;Force paper buy&rdquo; buys the newest just-listed token with your sniper size (paper only, kill switch + limits still apply).</p>
       </section>
 
-      <section className="glass rounded-3xl p-5">
+      <section className="panel p-5">
         <p className="text-sm font-black">Sniper settings</p>
         <p className="mt-1 text-xs text-muted">Defaults are OFF and $1 — the same size as a normal paper trade{isLive ? ' (live snipes are capped at your live max trade).' : '.'}</p>
         <div className="mt-3 grid grid-cols-2 gap-2">
@@ -691,17 +725,17 @@ function SniperTab({ feed, log, settings, setSettings, status, loading, busy, sa
           {field('sniper_cooldown_sec', 'Cooldown', 'sec')}
           {field('sniper_max_per_hour', 'Max snipes / hour', '')}
         </div>
-        <label className="mt-3 flex items-center justify-between rounded-2xl bg-white/[0.05] p-4">
+        <label className="mt-3 flex items-center justify-between bg-panel p-4">
           <span className="text-sm font-black">Auto-snipe new pump.fun tokens</span>
           <button
             onClick={() => setSettings({ ...settings, sniper_enabled: sniperOn ? '0' : '1' })}
-            className={`relative h-8 w-14 shrink-0 rounded-full transition ${sniperOn ? 'bg-gradient-to-r from-violet to-cyan' : 'bg-white/15'}`}
+            className={`toggle ${sniperOn ? 'on' : ''}`}
             aria-label={sniperOn ? 'Turn sniper off' : 'Turn sniper on'}
           >
-            <span className={`absolute top-1 h-6 w-6 rounded-full bg-abyss transition-all ${sniperOn ? 'left-7' : 'left-1'}`} />
+            {sniperOn ? 'ON' : 'OFF'}
           </button>
         </label>
-        <button onClick={onSave} disabled={saving} className="btn-gradient mt-3 w-full rounded-full py-4 text-base font-black transition active:scale-[0.98] disabled:opacity-60">
+        <button onClick={onSave} disabled={saving} className="btn btn-green mt-3 w-full py-4 text-base font-black transition active:scale-[0.98] disabled:opacity-60">
           {saving ? 'Saving…' : 'Save sniper settings'}
         </button>
       </section>
@@ -711,26 +745,26 @@ function SniperTab({ feed, log, settings, setSettings, status, loading, busy, sa
         {loading && feed.length === 0 ? (
           <div className="space-y-2"><Skeleton className="h-20" /><Skeleton className="h-20" /><Skeleton className="h-20" /></div>
         ) : feed.length === 0 ? (
-          <div className="glass rounded-3xl p-6 text-center">
-            <Crosshair size={28} className="mx-auto text-cyan" />
+          <div className="panel p-6 text-center">
+            <Crosshair size={28} className="mx-auto text-blue" />
             <p className="mt-3 font-black">No pump.fun tokens detected yet</p>
             <p className="mt-1 text-sm text-muted">Tap &ldquo;Run detection cycle&rdquo; to poll pump.fun&apos;s newest coins now, or wait for the Durable Object&apos;s websocket / 15s poll to fill the feed.</p>
           </div>
         ) : (
           <div className="space-y-2">
             {feed.map((t) => (
-              <div key={t.mint} className="glass flex items-center gap-3 rounded-3xl p-3.5 shadow-card">
+              <div key={t.mint} className="panel flex items-center gap-3 p-3.5">
                 <TokenLogo token={t} />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <b className="truncate text-[15px]">{t.symbol}</b>
-                    <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-black ${t.source === 'ws' ? 'bg-cyan/20 text-cyan' : 'bg-violet/20 text-violet-200'}`}>
+                    <span className={`shrink-0 px-2 py-0.5 text-[10px] font-black ${t.source === 'ws' ? 'bg-blue/20 text-blue' : 'bg-blue/20 text-blue'}`}>
                       {t.source === 'ws' ? 'WS · instant' : 'POLL · ~15s'}
                     </span>
-                    <span className="shrink-0 rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold text-muted">{ageSeconds(t.detected_at)}s ago</span>
+                    <span className="shrink-0 bg-panel px-2 py-0.5 text-[10px] font-bold text-muted">{ageSeconds(t.detected_at)}s ago</span>
                   </div>
                   <p className="truncate text-xs text-muted">{t.name}</p>
-                  <p className="truncate font-mono text-[11px] text-muted/70" title={t.mint}>{truncateMint(t.mint)}</p>
+                  <p className="no-upper truncate font-mono text-[11px] text-muted" title={t.mint}>{truncateMint(t.mint)}</p>
                   <p className="text-[11px] font-semibold text-muted">
                     Mcap {t.mcap ? fmtCompact(t.mcap) : '—'}{t.price_usd ? ` · ${fmtPrice(t.price_usd)}` : ' · price pending'}
                   </p>
@@ -738,7 +772,7 @@ function SniperTab({ feed, log, settings, setSettings, status, loading, busy, sa
                 <button
                   onClick={() => onBuy(t)}
                   disabled={busy || !t.price_usd}
-                  className="btn-gradient shrink-0 rounded-full px-4 py-2.5 text-xs font-black transition active:scale-[0.97] disabled:opacity-40"
+                  className="btn btn-green shrink-0 px-4 py-2.5 text-xs font-black transition active:scale-[0.97] disabled:opacity-40"
                 >
                   Buy ${settings.sniper_buy_usd || '1'}
                 </button>
@@ -751,24 +785,24 @@ function SniperTab({ feed, log, settings, setSettings, status, loading, busy, sa
       <section>
         <p className="mb-2 text-sm font-black">Sniper log</p>
         {log.length === 0 ? (
-          <div className="glass rounded-3xl p-5 text-center text-sm text-muted">No sniper events yet — detections, filters, skips and buys will be logged here with their reason.</div>
+          <div className="panel p-5 text-center text-sm text-muted">No sniper events yet — detections, filters, skips and buys will be logged here with their reason.</div>
         ) : (
           <div className="space-y-2">
             {log.slice(0, 20).map((e) => (
-              <div key={e.id} className="glass rounded-2xl p-3.5">
+              <div key={e.id} className="panel p-3.5">
                 <div className="flex items-center gap-2">
-                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-black ${
-                    e.event === 'BOUGHT' ? 'bg-mint/20 text-mint'
-                    : e.event === 'FILTERED' || e.event === 'SKIPPED' ? 'bg-white/10 text-muted'
-                    : e.event === 'FAILED' ? 'bg-rose/20 text-rose'
-                    : e.event === 'QUEUED_LIVE' ? 'bg-cyan/20 text-cyan' : 'bg-violet/20 text-violet-200'}`}>
+                  <span className={` px-2 py-0.5 text-[10px] font-black ${
+                    e.event === 'BOUGHT' ? 'bg-green/20 text-green'
+                    : e.event === 'FILTERED' || e.event === 'SKIPPED' ? 'bg-panel text-muted'
+                    : e.event === 'FAILED' ? 'bg-red/20 text-red'
+                    : e.event === 'QUEUED_LIVE' ? 'bg-blue/20 text-blue' : 'bg-blue/20 text-blue'}`}>
                     {e.event}
                   </span>
                   <b className="text-sm">{e.symbol}</b>
-                  <span className="shrink-0 font-mono text-[11px] text-muted" title={e.mint}>{truncateMint(e.mint)}</span>
+                  <span className="no-upper shrink-0 font-mono text-[11px] text-muted" title={e.mint}>{truncateMint(e.mint)}</span>
                   <span className="ml-auto text-[11px] text-muted">{timeAgo(e.created_at)} · via {e.source}</span>
                 </div>
-                <p className="mt-1 text-xs leading-relaxed text-white/80">{e.detail}</p>
+                <p className="mt-1 text-xs leading-relaxed text-main">{e.detail}</p>
               </div>
             ))}
           </div>
@@ -787,7 +821,7 @@ function RowSpark({ token }: { token: Token }) {
     api.ohlcv(token.pairAddress).then((d) => { if (alive && d?.closes?.length > 1) setData(d.closes); }).catch(() => {});
     return () => { alive = false; };
   }, [token.pairAddress]);
-  if (!data) return <div className="h-8 w-20 rounded bg-white/[0.04]" />;
+  if (!data) return <div className="h-8 w-20 bg-panel" />;
   return <div className="w-20"><Sparkline data={data} height={32} width={80} /></div>;
 }
 
@@ -802,15 +836,15 @@ function ScannerTab({ source, setSource, sort, setSort, tokens, loading, note, q
     <div className="animate-fadeUp mt-5">
       <div className="flex items-center justify-between">
         <h2 className="text-xl font-black">Scanner</h2>
-        <button onClick={onRefresh} className="flex items-center gap-1.5 rounded-full bg-white/[0.06] px-3 py-2 text-xs font-bold ring-1 ring-line" aria-label="Refresh scanner">
+        <button onClick={onRefresh} className="flex items-center gap-1.5 bg-panel px-3 py-2 text-xs font-bold ring-1 ring-line" aria-label="Refresh scanner">
           <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Refresh
         </button>
       </div>
 
-      <div className="mt-3 grid grid-cols-2 gap-1 rounded-full bg-white/[0.06] p-1 ring-1 ring-line">
+      <div className="mt-3 grid grid-cols-2 gap-1 bg-panel p-1 ring-1 ring-line">
         {(['solana', 'alpha'] as const).map((s) => (
           <button key={s} onClick={() => setSource(s)}
-            className={`rounded-full py-2.5 text-sm font-black transition ${source === s ? 'bg-gradient-to-r from-violet to-cyan text-abyss' : 'text-white/70'}`}>
+            className={` py-2.5 text-sm font-black transition ${source === s ? 'bg-green text-black' : 'text-muted'}`}>
             {s === 'solana' ? 'Solana Degen' : 'Binance Alpha'}
           </button>
         ))}
@@ -818,7 +852,7 @@ function ScannerTab({ source, setSource, sort, setSort, tokens, loading, note, q
 
       {source === 'solana' && (
         <>
-          <form className="mt-3 flex items-center gap-2 rounded-full bg-white/[0.06] px-4 py-3 ring-1 ring-line"
+          <form className="mt-3 flex items-center gap-2 bg-panel px-4 py-3 ring-1 ring-line"
             onSubmit={(e) => { e.preventDefault(); onSearch(); }}>
             <Search size={17} className="shrink-0 text-muted" />
             <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search symbol or contract address…"
@@ -829,45 +863,45 @@ function ScannerTab({ source, setSource, sort, setSort, tokens, loading, note, q
             <span className="text-xs font-bold text-muted">Sort:</span>
             {(['new', 'volume'] as const).map((s) => (
               <button key={s} onClick={() => setSort(s)}
-                className={`rounded-full px-3 py-1.5 text-xs font-bold ${sort === s ? 'bg-white text-abyss' : 'bg-white/[0.06] text-white/70 ring-1 ring-line'}`}>
+                className={` px-3 py-1.5 text-xs font-bold ${sort === s ? 'bg-green text-black' : 'bg-panel text-muted ring-1 ring-line'}`}>
                 {s === 'new' ? 'Newest first' : 'Top volume'}
               </button>
             ))}
-            <span className="ml-auto rounded-full bg-white/[0.06] px-2.5 py-1.5 text-[11px] font-bold text-muted ring-1 ring-line">Liq ≥ $5K · MC ≥ $10K</span>
+            <span className="ml-auto bg-panel px-2.5 py-1.5 text-[11px] font-bold text-muted ring-1 ring-line">Liq ≥ $5K · MC ≥ $10K</span>
           </div>
         </>
       )}
       {source === 'alpha' && (
-        <p className="mt-3 rounded-2xl bg-white/[0.06] p-3 text-xs leading-relaxed text-white/80 ring-1 ring-line">
+        <p className="mt-3 bg-panel p-3 text-xs leading-relaxed text-main ring-1 ring-line">
           Official Binance Alpha list, sorted by 24h volume. Prices are live public data — {isLive ? 'buys execute for REAL on Binance Spot (spot-listed tokens only).' : 'paper buys only.'}
         </p>
       )}
 
       {killOn && (
-        <p className="mt-3 flex items-center gap-2 rounded-2xl bg-rose/15 p-3 text-xs font-bold text-white ring-1 ring-rose/30">
-          <OctagonX size={16} className="text-rose" /> Kill switch is ON — {isLive ? 'live' : 'paper'} buys are paused until you resume on Home.
+        <p className="mt-3 flex items-center gap-2 bg-red/15 p-3 text-xs font-bold text-main ring-1 ring-red/30">
+          <OctagonX size={16} className="text-red" /> Kill switch is ON — {isLive ? 'live' : 'paper'} buys are paused until you resume on Home.
         </p>
       )}
 
-      {note && <p className="mt-3 rounded-2xl bg-violet/15 p-3 text-xs leading-relaxed text-white ring-1 ring-violet/30">{note}</p>}
+      {note && <p className="mt-3 bg-blue/10 p-3 text-xs leading-relaxed text-main ring-1 ring-blue/30">{note}</p>}
 
       {/* Watchlist */}
       <section className="mt-5">
         <div className="mb-2 flex items-center gap-2">
-          <Star size={15} className="text-cyan" />
+          <Star size={15} className="text-blue" />
           <p className="text-sm font-black">Watchlist</p>
           <span className="text-xs text-muted">{watchlist.length} saved</span>
         </div>
         {watchLoading && watchlist.length === 0 ? (
           <Skeleton className="h-16" />
         ) : watchlist.length === 0 ? (
-          <p className="rounded-2xl bg-white/[0.04] p-4 text-center text-xs text-muted ring-1 ring-line">
-            Nothing watched yet — open any token and tap <b className="text-white">Watch</b> to track it here with a live price.
+          <p className=" bg-panel p-4 text-center text-xs text-muted ring-1 ring-line">
+            Nothing watched yet — open any token and tap <b className="text-main">Watch</b> to track it here with a live price.
           </p>
         ) : (
           <div className="space-y-2">
             {watchlist.map((w) => (
-              <div key={w.mint} className="glass flex items-center gap-3 rounded-3xl p-3">
+              <div key={w.mint} className="panel flex items-center gap-3 p-3">
                 <TokenLogo token={w} size={40} />
                 <button
                   className="min-w-0 flex-1 text-left"
@@ -885,7 +919,7 @@ function ScannerTab({ source, setSource, sort, setSort, tokens, loading, note, q
                 <button
                   aria-label={`Remove ${w.symbol} from watchlist`}
                   onClick={async () => { try { await api.watchRemove(w.mint); onWatchChanged(); } catch (e: any) { onToast(e?.message || 'Could not remove.'); } }}
-                  className="shrink-0 rounded-full bg-white/10 p-1.5 text-muted hover:text-white"
+                  className="shrink-0 bg-panel p-1.5 text-muted hover:text-main"
                 >
                   <X size={14} />
                 </button>
@@ -898,8 +932,8 @@ function ScannerTab({ source, setSource, sort, setSort, tokens, loading, note, q
       {loading ? (
         <div className="mt-6 space-y-2"><Skeleton className="h-20" /><Skeleton className="h-20" /><Skeleton className="h-20" /></div>
       ) : tokens.length === 0 ? (
-        <div className="mt-6 rounded-3xl bg-white/[0.04] p-6 text-center ring-1 ring-line">
-          <Radar size={28} className="mx-auto text-cyan" />
+        <div className="mt-6 bg-panel p-6 text-center ring-1 ring-line">
+          <Radar size={28} className="mx-auto text-blue" />
           <p className="mt-3 font-black">No tokens found</p>
           <p className="mt-1 text-sm text-muted">The scanner returned nothing for these filters. Try refreshing or a different search.</p>
         </div>
@@ -907,13 +941,13 @@ function ScannerTab({ source, setSource, sort, setSort, tokens, loading, note, q
         <div className="mt-5 space-y-2">
           {tokens.map((t, i) => (
             <button key={`${t.source}-${t.mint}-${t.pairAddress || ''}`} onClick={() => onSelect(t)}
-              className="glass flex w-full items-center gap-3 rounded-3xl p-3.5 text-left shadow-card transition active:scale-[0.99]">
+              className="panel flex w-full items-center gap-3 p-3.5 text-left transition active:scale-[0.99]">
               <TokenLogo token={t} />
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-2">
                   <b className="truncate text-[15px]">{t.symbol}</b>
-                  {source === 'solana' && t.pairCreatedAt && <span className="shrink-0 rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold text-muted">{timeAgo(t.pairCreatedAt)}</span>}
-                  {source === 'alpha' && <span className="shrink-0 rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold text-muted">{t.chain}</span>}
+                  {source === 'solana' && t.pairCreatedAt && <span className="shrink-0 bg-panel px-2 py-0.5 text-[10px] font-bold text-muted">{timeAgo(t.pairCreatedAt)}</span>}
+                  {source === 'alpha' && <span className="shrink-0 bg-panel px-2 py-0.5 text-[10px] font-bold text-muted">{t.chain}</span>}
                 </span>
                 <span className="block truncate text-xs text-muted">{t.name}</span>
                 <span className="mt-0.5 block text-[11px] font-semibold text-muted">
@@ -923,7 +957,7 @@ function ScannerTab({ source, setSource, sort, setSort, tokens, loading, note, q
               {i < 12 && t.pairAddress && <RowSpark token={t} />}
               <span className="shrink-0 text-right">
                 <span className="block text-[15px] font-black tabular-nums">{fmtPrice(t.priceUsd)}</span>
-                <span className={`block text-xs font-bold ${(t.change24h ?? 0) >= 0 ? 'text-mint' : 'text-rose'}`}>{fmtPct(t.change24h)}</span>
+                <span className={`block text-xs font-bold ${(t.change24h ?? 0) >= 0 ? 'text-green' : 'text-red'}`}>{fmtPct(t.change24h)}</span>
               </span>
             </button>
           ))}
@@ -941,18 +975,18 @@ function PositionRow({ p, compact }: { p: Position; compact?: boolean }) {
   const span = p.tp2_price - p.sl_price;
   const posPct = span > 0 ? Math.max(0, Math.min(100, ((price - p.sl_price) / span) * 100)) : 50;
   return (
-    <div className="glass rounded-3xl p-4 shadow-card">
+    <div className="panel p-4">
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-full bg-gradient-to-br from-violet to-cyan text-lg font-black text-abyss">{(p.symbol || '?').slice(0, 1)}</div>
+          <div className="flex h-11 w-11 items-center justify-center bg-green text-lg font-black text-black">{(p.symbol || '?').slice(0, 1)}</div>
           <div>
-            <p className="font-black">{p.symbol} <span className="ml-1 rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold uppercase text-white/80">{p.source === 'alpha' ? 'Alpha' : p.source === 'pumpfun' ? 'pump.fun' : 'Solana'}</span></p>
+            <p className="font-black">{p.symbol} <span className="ml-1 bg-panel px-2 py-0.5 text-[10px] font-bold uppercase text-main">{p.source === 'alpha' ? 'Alpha' : p.source === 'pumpfun' ? 'pump.fun' : 'Solana'}</span></p>
             <p className="text-xs text-muted">Entry {fmtPrice(p.entry_price)} · {timeAgo(p.created_at)}</p>
           </div>
         </div>
         <div className="text-right">
           <p className="font-black tabular-nums">{fmtPrice(price)}</p>
-          <p className={`text-xs font-bold ${pnl >= 0 ? 'text-mint' : 'text-rose'}`}>{pnl >= 0 ? '+' : ''}{fmtUsd(pnl)} ({pnlPct.toFixed(1)}%)</p>
+          <p className={`text-xs font-bold ${pnl >= 0 ? 'text-green' : 'text-red'}`}>{pnl >= 0 ? '+' : ''}{fmtUsd(pnl)} ({pnlPct.toFixed(1)}%)</p>
         </div>
       </div>
       {!compact && (
@@ -963,7 +997,7 @@ function PositionRow({ p, compact }: { p: Position; compact?: boolean }) {
               <span>TP1 {fmtPrice(p.tp1_price)}{p.tp1_done ? ' ✓ done' : ''}</span>
               <span>TP2 {fmtPrice(p.tp2_price)}</span>
             </div>
-            <ProgressBar value={posPct} tone={pnl >= 0 ? 'gradient' : 'loss'} />
+            <ProgressBar value={posPct} tone={pnl >= 0 ? 'gain' : 'loss'} />
           </div>
           <p className="mt-2 text-xs text-muted">Size {fmtUsd(p.amount_usd)} · {p.qty.toFixed(4)} {p.symbol}</p>
         </>
@@ -988,13 +1022,13 @@ function PositionsTab({ positions, onChanged, onToast }: { positions: Position[]
       <div className="flex items-center justify-between">
         <h2 className="text-xl font-black">Positions</h2>
         <button onClick={async () => { await api.tick(); await onChanged(); onToast('SL/TP check run — positions updated.'); }}
-          className="flex items-center gap-1.5 rounded-full bg-white/[0.06] px-3 py-2 text-xs font-bold ring-1 ring-line">
+          className="flex items-center gap-1.5 bg-panel px-3 py-2 text-xs font-bold ring-1 ring-line">
           <RefreshCw size={14} /> Check SL/TP now
         </button>
       </div>
       {positions.length === 0 ? (
-        <div className="mt-6 rounded-3xl bg-white/[0.04] p-6 text-center ring-1 ring-line">
-          <Briefcase size={28} className="mx-auto text-cyan" />
+        <div className="mt-6 bg-panel p-6 text-center ring-1 ring-line">
+          <Briefcase size={28} className="mx-auto text-blue" />
           <p className="mt-3 font-black">No open positions</p>
           <p className="mt-1 text-sm text-muted">Paper buys from the Scanner or the Sniper will appear here with live SL / TP progress.</p>
         </div>
@@ -1005,11 +1039,11 @@ function PositionsTab({ positions, onChanged, onToast }: { positions: Position[]
               <PositionRow p={p} />
               <div className="mt-2 flex gap-2">
                 <button disabled={busy === p.id} onClick={() => act(p.id, 'sell50')}
-                  className="flex-1 rounded-full bg-white/10 py-3 text-sm font-black text-white ring-1 ring-line transition active:scale-[0.98] disabled:opacity-50">
+                  className="flex-1 bg-panel py-3 text-sm font-black text-main ring-1 ring-line transition active:scale-[0.98] disabled:opacity-50">
                   Sell 50%
                 </button>
                 <button disabled={busy === p.id} onClick={() => act(p.id, 'close')}
-                  className="btn-gradient flex-1 rounded-full py-3 text-sm font-black transition active:scale-[0.98] disabled:opacity-50">
+                  className="btn btn-green flex-1 py-3 text-sm font-black transition active:scale-[0.98] disabled:opacity-50">
                   {busy === p.id ? 'Selling…' : 'Close position'}
                 </button>
               </div>
@@ -1045,33 +1079,33 @@ function ActivityTab({ trades, analytics }: { trades: Trade[]; analytics: Analyt
       <div className="mt-3 flex flex-wrap gap-2">
         {(['all', 'buys', 'sells', 'auto', 'manual'] as const).map((f) => (
           <button key={f} onClick={() => setFilter(f)}
-            className={`rounded-full px-3.5 py-2 text-xs font-black capitalize transition ${filter === f ? 'bg-gradient-to-r from-violet to-cyan text-abyss' : 'bg-white/[0.06] text-white/70 ring-1 ring-line'}`}>
+            className={` px-3.5 py-2 text-xs font-black capitalize transition ${filter === f ? 'bg-green text-black' : 'bg-panel text-muted ring-1 ring-line'}`}>
             {f}
           </button>
         ))}
       </div>
       {symbols.length > 1 && (
         <select value={symbolFilter} onChange={(e) => setSymbolFilter(e.target.value)}
-          className="mt-3 w-full rounded-2xl bg-white/[0.06] px-3 py-3 text-sm font-bold text-white ring-1 ring-line outline-none [&>option]:text-black">
+          className="mt-3 w-full bg-panel px-3 py-3 text-sm font-bold text-main ring-1 ring-line outline-none [&>option]:text-black">
           <option value="all">All tokens</option>
           {symbols.map((s) => <option key={s} value={s}>{s} only</option>)}
         </select>
       )}
       {trades.length === 0 ? (
-        <div className="mt-6 rounded-3xl bg-white/[0.04] p-6 text-center ring-1 ring-line">
-          <ActivityIcon size={28} className="mx-auto text-cyan" />
+        <div className="mt-6 bg-panel p-6 text-center ring-1 ring-line">
+          <ActivityIcon size={28} className="mx-auto text-blue" />
           <p className="mt-3 font-black">No trades yet</p>
           <p className="mt-1 text-sm text-muted">Buys, SL/TP auto-sells and manual sells will be listed here.</p>
         </div>
       ) : filtered.length === 0 ? (
-        <div className="mt-6 rounded-3xl bg-white/[0.04] p-6 text-center ring-1 ring-line">
+        <div className="mt-6 bg-panel p-6 text-center ring-1 ring-line">
           <p className="font-black">Nothing matches this filter</p>
           <p className="mt-1 text-sm text-muted">Try another filter or token.</p>
         </div>
       ) : (
         <div className="mt-4 space-y-2">
           {filtered.map((t) => (
-            <div key={t.id} className="glass rounded-3xl p-4 shadow-card">
+            <div key={t.id} className="panel p-4">
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <p className="font-black">{t.symbol} <span className="ml-1 text-xs font-bold text-muted">{t.side}</span></p>
@@ -1081,7 +1115,7 @@ function ActivityTab({ trades, analytics }: { trades: Trade[]; analytics: Analyt
                 <div className="text-right">
                   <p className="text-sm font-black tabular-nums">{fmtUsd(t.amount_usd)}</p>
                   {t.pnl !== null && t.pnl !== undefined && (
-                    <p className={`text-xs font-bold ${t.pnl >= 0 ? 'text-mint' : 'text-rose'}`}>{t.pnl >= 0 ? '+' : ''}{fmtUsd(t.pnl)}</p>
+                    <p className={`text-xs font-bold ${t.pnl >= 0 ? 'text-green' : 'text-red'}`}>{t.pnl >= 0 ? '+' : ''}{fmtUsd(t.pnl)}</p>
                   )}
                 </div>
               </div>
@@ -1100,7 +1134,7 @@ function SettingsTab({ form, setForm, saving, onSave, killOn, onToggleKill, rese
   isLive: boolean; state: State; onOpenMode: () => void; onGoSniper: () => void;
 }) {
   const field = (key: keyof Settings, label: string, suffix: string) => (
-    <label className="block rounded-2xl bg-white/[0.05] p-4">
+    <label className="block bg-panel p-4">
       <span className="text-xs font-bold uppercase tracking-wide text-muted">{label}</span>
       <span className="mt-1 flex items-center gap-2">
         <input type="number" min={0} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })}
@@ -1125,48 +1159,48 @@ function SettingsTab({ form, setForm, saving, onSave, killOn, onToggleKill, rese
         {field('live_daily_loss_usd', 'Live daily loss', 'USDC')}
         {field('max_price_impact_pct', 'Max price impact', '%')}
       </div>
-      <button onClick={onGoSniper} className="glass flex w-full items-center justify-between rounded-3xl p-4 text-left">
+      <button onClick={onGoSniper} className="panel flex w-full items-center justify-between p-4 text-left">
         <span>
-          <span className="flex items-center gap-2 font-black"><Zap size={16} className="text-cyan" /> pump.fun sniper settings</span>
+          <span className="flex items-center gap-2 font-black"><Zap size={16} className="text-blue" /> pump.fun sniper settings</span>
           <span className="mt-0.5 block text-xs text-muted">Buy size, max entry mcap, slippage, cooldown and hourly cap live on the Sniper tab.</span>
         </span>
-        <span className="text-cyan">→</span>
+        <span className="text-blue">→</span>
       </button>
-      <section className={`rounded-3xl p-5 ring-1 ${isLive ? 'bg-rose/20 ring-rose/40' : 'bg-gradient-to-br from-violet/30 to-cyan/20 ring-white/10'}`}>
+      <section className={` p-5 ring-1 ${isLive ? 'bg-red/20 ring-red/40' : 'bg-panel ring-line'}`}>
         <p className="font-black">{isLive ? '● LIVE TRADING IS ON' : '● PAPER TRADING'}</p>
-        <p className="mt-1 text-sm leading-relaxed text-white/80">
+        <p className="mt-1 text-sm leading-relaxed text-main">
           {isLive
             ? 'Real money moves on every buy and sell. Caps: max trade $' + (state.settings.live_max_trade_usd || '5') + ', daily loss $' + (state.settings.live_daily_loss_usd || '20') + '.'
             : 'No real money moves. Switching to live needs the Worker secrets (SOLANA_PRIVATE_KEY, and BINANCE_API_KEY + BINANCE_API_SECRET for Alpha) plus your confirmation in the sheet.'}
         </p>
-        <button onClick={onOpenMode} className="mt-3 w-full rounded-full bg-white py-3.5 text-sm font-black text-abyss transition active:scale-[0.98]">
+        <button onClick={onOpenMode} className="mt-3 w-full bg-green py-3.5 text-sm font-black text-black transition active:scale-[0.98]">
           {isLive ? 'Switch back to paper' : 'Switch to live…'}
         </button>
       </section>
       <button onClick={onSave} disabled={saving}
-        className="btn-gradient w-full rounded-full py-4 text-base font-black transition active:scale-[0.98] disabled:opacity-60">
+        className="btn btn-green w-full py-4 text-base font-black transition active:scale-[0.98] disabled:opacity-60">
         {saving ? 'Saving…' : 'Save settings'}
       </button>
 
-      <section className="glass rounded-3xl p-5">
+      <section className="panel p-5">
         <p className="font-black">Kill switch</p>
         <p className="mt-1 text-sm text-muted">Pauses all new paper buys, the sniper and the SL/TP engine until you switch it back off.</p>
-        <button onClick={onToggleKill} className={`mt-3 w-full rounded-full py-3.5 text-sm font-black transition active:scale-[0.98] ${killOn ? 'bg-white text-abyss' : 'btn-gradient'}`}>
+        <button onClick={onToggleKill} className={`mt-3 w-full py-3.5 text-sm font-black transition active:scale-[0.98] ${killOn ? 'bg-green text-black' : 'btn btn-green'}`}>
           {killOn ? 'Resume auto-trading' : 'Pause auto-trading'}
         </button>
       </section>
 
-      <section className="glass rounded-3xl p-5">
+      <section className="panel p-5">
         <p className="font-black">Reset paper account</p>
         <p className="mt-1 text-sm text-muted">Back to $10,000 virtual USDC. Clears all positions and history.</p>
         <div className="mt-3 flex gap-2">
-          <button onClick={onReset} className={`flex-1 rounded-full py-3.5 text-sm font-black transition active:scale-[0.98] ${resetArmed ? 'bg-rose text-white' : 'bg-white text-abyss'}`}>
+          <button onClick={onReset} className={`flex-1 py-3.5 text-sm font-black transition active:scale-[0.98] ${resetArmed ? 'bg-red text-black' : 'bg-green text-black'}`}>
             {resetArmed ? 'Tap again to confirm reset' : 'Reset paper account'}
           </button>
-          {resetArmed && <button onClick={onCancelReset} className="rounded-full bg-white/10 px-4 text-sm font-bold text-white ring-1 ring-line">Cancel</button>}
+          {resetArmed && <button onClick={onCancelReset} className=" bg-panel px-4 text-sm font-bold text-main ring-1 ring-line">Cancel</button>}
         </div>
       </section>
-      <p className="pb-2 text-center text-xs text-muted">Snipe Spirit v4.0.0 · Aurora · Cloudflare · Paper / Live — not financial advice</p>
+      <p className="pb-2 text-center text-xs text-muted">Snipe Spirit · Matrix terminal · Cloudflare · Paper / Live — not financial advice</p>
     </div>
   );
 }
@@ -1187,18 +1221,17 @@ function ModeSheet({ state, isLive, busy, confirm, setConfirm, risk, setRisk, mi
     ['Kill switch OFF', !killOn],
   ];
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center" role="dialog" aria-modal="true">
-      <button aria-label="Close" className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={onClose} />
-      <div className="animate-slideUp relative max-h-[88vh] w-full max-w-[720px] overflow-y-auto rounded-t-3xl border border-line bg-[#0D1430] p-5 pb-8 text-white shadow-lift">
-        <div className="mx-auto mb-4 h-1.5 w-12 rounded-full bg-white/15" />
-        <div className="flex items-start justify-between">
+    <div role="dialog" aria-modal="true">
+      <button aria-label="Close" className="modal-backdrop" onClick={onClose} />
+      <div className="config-modal">
+        <div className="modal-header">
           <div>
             <h2 className="text-xl font-black">Trading mode</h2>
             <p className="text-sm text-muted">
-              Current mode: <b className={isLive ? 'text-rose' : 'text-mint'}>{isLive ? '● LIVE (real money)' : '● PAPER (virtual $10,000)'}</b>
+              Current mode: <b className={isLive ? 'text-red' : 'text-green'}>{isLive ? '● LIVE (real money)' : '● PAPER (virtual $10,000)'}</b>
             </p>
           </div>
-          <button onClick={onClose} className="rounded-full bg-white/10 p-2" aria-label="Close"><X size={18} /></button>
+          <button onClick={onClose} className="btn" aria-label="Close"><X size={18} /></button>
         </div>
 
         {!isLive && (
@@ -1206,33 +1239,33 @@ function ModeSheet({ state, isLive, busy, confirm, setConfirm, risk, setRisk, mi
             <p className="mt-4 text-sm font-black">What live mode needs</p>
             <div className="mt-2 space-y-2">
               {reqs.map(([label, ok]) => (
-                <div key={label} className="flex items-center gap-2 rounded-2xl bg-white/[0.05] p-3 text-sm">
-                  <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-black ${ok ? 'bg-mint text-abyss' : 'bg-rose text-white'}`}>
+                <div key={label} className="flex items-center gap-2 bg-panel p-3 text-sm">
+                  <span className={`flex h-6 w-6 shrink-0 items-center justify-center text-xs font-black ${ok ? 'bg-green text-black' : 'bg-red text-black'}`}>
                     {ok ? '✓' : '✕'}
                   </span>
                   <span className={ok ? '' : 'font-semibold'}>{label}</span>
                 </div>
               ))}
-              <div className="flex items-center gap-2 rounded-2xl bg-white/[0.05] p-3 text-sm">
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-violet to-cyan text-xs font-black text-abyss">$</span>
+              <div className="flex items-center gap-2 bg-panel p-3 text-sm">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center bg-green text-xs font-black text-black">$</span>
                 <span>Live caps: max trade ${state.settings.live_max_trade_usd || '5'} · daily loss ${state.settings.live_daily_loss_usd || '20'} · max price impact {state.settings.max_price_impact_pct || '5'}% (change in Settings)</span>
               </div>
             </div>
-            <div className="mt-3 rounded-2xl bg-rose/10 p-3 text-sm leading-relaxed text-rose ring-1 ring-rose/30">
+            <div className="mt-3 bg-red/10 p-3 text-sm leading-relaxed text-red ring-1 ring-red/30">
               <b>Real money is at risk.</b> Degen tokens can rug or lose liquidity in seconds — a stop-loss cannot
               always save a trade. Start small, keep the kill switch handy, and never trade money you cannot afford to lose.
               Secrets are added in the Cloudflare dashboard (Worker → Settings → Variables → Secrets), never in chat.
             </div>
-            <label className="mt-3 flex items-start gap-2 rounded-2xl bg-white/[0.05] p-3 text-sm font-semibold">
-              <input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} className="mt-0.5 h-5 w-5 accent-[#7C6CFF]" />
+            <label className="mt-3 flex items-start gap-2 bg-panel p-3 text-sm font-semibold">
+              <input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} className="mt-0.5 h-5 w-5 accent-[#00ff41]" />
               I confirm I want to switch to LIVE trading.
             </label>
-            <label className="mt-2 flex items-start gap-2 rounded-2xl bg-white/[0.05] p-3 text-sm font-semibold">
-              <input type="checkbox" checked={risk} onChange={(e) => setRisk(e.target.checked)} className="mt-0.5 h-5 w-5 accent-[#7C6CFF]" />
+            <label className="mt-2 flex items-start gap-2 bg-panel p-3 text-sm font-semibold">
+              <input type="checkbox" checked={risk} onChange={(e) => setRisk(e.target.checked)} className="mt-0.5 h-5 w-5 accent-[#00ff41]" />
               I understand real money is at risk and I can lose it.
             </label>
             {missing.length > 0 && (
-              <div className="mt-3 rounded-2xl bg-rose/10 p-3 text-sm text-rose ring-1 ring-rose/30">
+              <div className="mt-3 bg-red/10 p-3 text-sm text-red ring-1 ring-red/30">
                 <b>Cannot switch to LIVE yet:</b>
                 <ul className="mt-1 list-disc pl-5">{missing.map((m) => <li key={m}>{m}</li>)}</ul>
               </div>
@@ -1240,7 +1273,7 @@ function ModeSheet({ state, isLive, busy, confirm, setConfirm, risk, setRisk, mi
             <button
               onClick={() => onSwitch('live')}
               disabled={busy || !confirm || !risk || !canGoLive}
-              className="mt-4 w-full rounded-full bg-rose py-4 text-base font-black text-white transition active:scale-[0.98] disabled:opacity-40"
+              className="mt-4 w-full bg-red py-4 text-base font-black text-black transition active:scale-[0.98] disabled:opacity-40"
             >
               {busy ? 'Switching…' : 'Switch to LIVE trading'}
             </button>
@@ -1250,7 +1283,7 @@ function ModeSheet({ state, isLive, busy, confirm, setConfirm, risk, setRisk, mi
 
         {isLive && (
           <>
-            <div className="mt-4 rounded-2xl bg-rose/10 p-3 text-sm leading-relaxed text-rose ring-1 ring-rose/30">
+            <div className="mt-4 bg-red/10 p-3 text-sm leading-relaxed text-red ring-1 ring-red/30">
               <b>You are LIVE.</b> Switching back to paper stops all new live buys immediately. Any open live
               positions stay live — they keep exiting for real on SL / TP, and the reset button stays blocked
               until they are closed.
@@ -1258,7 +1291,7 @@ function ModeSheet({ state, isLive, busy, confirm, setConfirm, risk, setRisk, mi
             <button
               onClick={() => onSwitch('paper')}
               disabled={busy}
-              className="mt-4 w-full rounded-full bg-mint py-4 text-base font-black text-abyss transition active:scale-[0.98] disabled:opacity-60"
+              className="mt-4 w-full bg-green py-4 text-base font-black text-black transition active:scale-[0.98] disabled:opacity-60"
             >
               {busy ? 'Switching…' : 'Switch back to PAPER — one tap'}
             </button>
