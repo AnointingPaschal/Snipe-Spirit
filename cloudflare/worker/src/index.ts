@@ -408,7 +408,19 @@ async function scanSolana(url: URL) {
       pools.push(a);
     }
   }
-  if (!pools.length) return { ok: false, source: 'geckoterminal', tokens: [], note: 'Solana scanner unreachable right now — GeckoTerminal did not respond. Try again in a minute.' };
+  // GeckoTerminal is flaky from Workers (often 5xx/timeout while DexScreener
+  // answers fine) — fall back to DexScreener search so the Solana tab still
+  // lists tokens instead of failing the whole tab on one source.
+  if (!pools.length) {
+    const fb = await scanSolanaDexFallback(minLiq, minFdv, sort);
+    if (fb.tokens.length) {
+      return {
+        ok: true, source: 'dexscreener-search-fallback', tokens: fb.tokens,
+        note: 'GeckoTerminal is down — showing DexScreener results instead.',
+      };
+    }
+    return { ok: false, source: 'geckoterminal+dexscreener', tokens: [], note: 'Solana scanner unreachable right now — both GeckoTerminal and DexScreener did not respond. Try again in a minute.' };
+  }
   const tokens = pools
     .map((a) => {
       const [base, quote] = String(a.name || '').split(' / ');
@@ -429,6 +441,32 @@ async function scanSolana(url: URL) {
     ? b.volume24h - a.volume24h
     : (b.pairCreatedAt || '').localeCompare(a.pairCreatedAt || ''));
   return { ok: true, source: 'geckoterminal', tokens: tokens.slice(0, 40), note: 'Market cap shown as FDV where GeckoTerminal does not report mcap.' };
+}
+
+/** DexScreener search fallback for the Solana tab when GeckoTerminal is down.
+ *  Searches pump.fun pairs first, then a broad Solana search if that is thin.
+ *  Returns mapped tokens (same shape as the GeckoTerminal path). */
+async function scanSolanaDexFallback(minLiq: number, minFdv: number, sort: string): Promise<{ tokens: any[] }> {
+  const seen = new Set<string>();
+  const out: any[] = [];
+  for (const q of ['pump.fun', 'solana']) {
+    if (out.length >= 20) break;
+    try {
+      const d = await fetchJson(`https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(q)}`);
+      for (const p of (d?.pairs || []).filter((x: any) => x?.chainId === 'solana')) {
+        if (!p?.pairAddress || seen.has(p.pairAddress)) continue;
+        seen.add(p.pairAddress);
+        out.push(mapDexPair(p));
+      }
+    } catch { /* one failed search must not kill the fallback */ }
+  }
+  const created = (t: any) => (t.pairCreatedAt ? new Date(t.pairCreatedAt).getTime() : 0);
+  const tokens = out
+    .filter((t) => (t.liquidityUsd || 0) >= minLiq && (t.fdv || 0) >= minFdv)
+    .map((t) => ({ ...t, ageHours: created(t) ? (Date.now() - created(t)) / 3600000 : undefined }))
+    .sort((a, b) => sort === 'volume' ? b.volume24h - a.volume24h : created(b) - created(a))
+    .slice(0, 40);
+  return { tokens };
 }
 async function scanAlpha() {
   const d = await fetchJson('https://www.binance.com/bapi/defi/v1/public/wallet-direct/buw/wallet/cex/alpha/all/token/list');
@@ -1102,8 +1140,14 @@ export default {
 
       // ---- Pump.fun sniper routes (state lives in D1; the DO owns detection) ----
       if (path === '/api/sniper/feed') {
+        // One row per mint, latest detection wins (GROUP BY + MAX: SQLite
+        // returns the bare columns from the row that produced the MAX).
+        // The table PK already enforces this, but the endpoint guarantees
+        // the invariant even if the schema ever drifts.
         const { results } = env.SNIPE_DB
-          ? await env.SNIPE_DB.prepare('SELECT * FROM sniper_feed ORDER BY detected_at DESC LIMIT 50').all()
+          ? await env.SNIPE_DB.prepare(
+              'SELECT mint, symbol, name, image_uri, mcap, price_usd, source, MAX(detected_at) AS detected_at, MAX(created_timestamp) AS created_timestamp FROM sniper_feed GROUP BY mint ORDER BY detected_at DESC LIMIT 50',
+            ).all()
           : { results: [] };
         return json({ ok: true, tokens: results || [] });
       }
