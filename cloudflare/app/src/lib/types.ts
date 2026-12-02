@@ -7,7 +7,7 @@ export interface Token {
   symbol: string;
   name: string;
   chain: string;
-  source: 'solana' | 'alpha';
+  source: 'solana' | 'alpha' | 'pumpfun';
   priceUsd: number;
   fdv?: number;
   mcap?: number;
@@ -68,6 +68,13 @@ export interface Settings {
   live_max_trade_usd: string;
   live_daily_loss_usd: string;
   max_price_impact_pct: string;
+  sniper_enabled?: string;
+  sniper_buy_usd?: string;
+  sniper_max_mcap_usd?: string;
+  sniper_min_liquidity_usd?: string;
+  sniper_slippage_bps?: string;
+  sniper_cooldown_sec?: string;
+  sniper_max_per_hour?: string;
 }
 
 export interface Secrets {
@@ -105,4 +112,86 @@ export const DEFAULT_SETTINGS: Settings = {
   live_max_trade_usd: '5',
   live_daily_loss_usd: '20',
   max_price_impact_pct: '5',
+  sniper_enabled: '0',
+  sniper_buy_usd: '1',
+  sniper_max_mcap_usd: '50000',
+  sniper_min_liquidity_usd: '0',
+  sniper_slippage_bps: '300',
+  sniper_cooldown_sec: '60',
+  sniper_max_per_hour: '5',
 };
+
+export interface SniperToken {
+  mint: string;
+  symbol: string;
+  name: string;
+  image_uri?: string | null;
+  mcap?: number | null;
+  price_usd?: number | null;
+  source: 'ws' | 'poll' | 'test';
+  detected_at: string;
+  created_timestamp?: number | null;
+}
+
+export interface SniperLogEntry {
+  id: number;
+  mint: string;
+  symbol: string;
+  event: string;
+  detail: string;
+  source: string;
+  created_at: string;
+}
+
+export interface SniperSettings {
+  sniper_enabled: string;
+  sniper_buy_usd: string;
+  sniper_max_mcap_usd: string;
+  sniper_min_liquidity_usd: string;
+  sniper_slippage_bps: string;
+  sniper_cooldown_sec: string;
+  sniper_max_per_hour: string;
+}
+
+export const DEFAULT_SNIPER_SETTINGS: SniperSettings = {
+  sniper_enabled: '0',
+  sniper_buy_usd: '1',
+  sniper_max_mcap_usd: '50000',
+  sniper_min_liquidity_usd: '0',
+  sniper_slippage_bps: '300',
+  sniper_cooldown_sec: '60',
+  sniper_max_per_hour: '5',
+};
+
+export interface WatchItem {
+  mint: string;
+  symbol: string;
+  name: string;
+  chain: string;
+  source: string;
+  pair_address?: string | null;
+  alpha_symbol?: string | null;
+  icon_url?: string | null;
+  added_at: string;
+  priceUsd?: number | null;
+}
+
+export interface Analytics {
+  totalTrades: number;
+  wins: number;
+  losses: number;
+  winRate: number;
+  avgWin: number;
+  avgLoss: number;
+  best: number;
+  worst: number;
+  profitFactor: number;
+  totalPnl: number;
+  equityCurve: number[];
+}
+
+export interface SafetyCheck {
+  label: string;
+  ok: boolean | null;
+  detail: string;
+}
