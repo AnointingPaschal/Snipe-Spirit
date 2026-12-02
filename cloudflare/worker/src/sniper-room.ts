@@ -22,6 +22,8 @@
  * a mint is never sniped twice (dedupe by mint in D1).
  */
 
+import { supplyToTokens } from './pricing';
+
 export interface SniperEnv {
   SNIPE_DB?: any;
 }
@@ -75,6 +77,10 @@ export interface PumpToken {
   image_uri?: string | null;
   mcap?: number;
   priceUsd?: number;
+  /** Which source priced this token — the exit engine prefers the same one.
+   *  'curve' = bonding-curve reserves, 'dexscreener' = DexScreener enrichment,
+   *  'mcap' = market-cap / supply fallback, 'portal' = PumpPortal's own price. */
+  priceSource?: 'curve' | 'dexscreener' | 'mcap' | 'portal';
   created_timestamp?: number;
 }
 
@@ -85,11 +91,23 @@ function mapPumpCoin(c: any, solPrice: number): PumpToken | null {
   const vsol = num(c?.virtual_sol_reserves);
   const vtok = num(c?.virtual_token_reserves);
   let priceUsd = 0;
-  if (vsol > 0 && vtok > 0) priceUsd = (vsol / vtok) * solPrice;
+  let priceSource: PumpToken['priceSource'];
+  if (vsol > 0 && vtok > 0) {
+    // The list API reports reserves in human units (SOL / tokens), so
+    // (vsol/vtok) × SOL price is the per-token price directly.
+    priceUsd = (vsol / vtok) * solPrice;
+    priceSource = 'curve';
+  }
   if (!(priceUsd > 0)) {
     const mc = num(c?.usd_market_cap);
-    const supply = num(c?.total_supply, 1_000_000_000);
-    if (mc > 0 && supply > 0) priceUsd = mc / supply;
+    // total_supply is reported in RAW units (1e15 for a 1e9-token supply).
+    // Dividing the market cap by it priced tokens 1e6× too low — yellbag
+    // entered at $2.416e-12 this way. Normalise to tokens first.
+    const supply = supplyToTokens(num(c?.total_supply, 1_000_000_000));
+    if (mc > 0 && supply > 0) {
+      priceUsd = mc / supply;
+      priceSource = 'mcap';
+    }
   }
   return {
     mint,
@@ -98,6 +116,7 @@ function mapPumpCoin(c: any, solPrice: number): PumpToken | null {
     image_uri: c?.image_uri || null,
     mcap: num(c?.usd_market_cap) || undefined,
     priceUsd: priceUsd > 0 ? priceUsd : undefined,
+    priceSource,
     created_timestamp: num(c?.created_timestamp) || undefined,
   };
 }
@@ -109,7 +128,17 @@ function mapPortalToken(m: any, solPrice: number): PumpToken | null {
   const mcSol = num(m?.marketCapSol);
   const mcap = mcSol > 0 ? mcSol * solPrice : num(m?.marketCap) || undefined;
   let priceUsd = num(m?.priceUsd) || undefined;
-  if (!priceUsd && mcap && num(m?.supply, 1_000_000_000) > 0) priceUsd = mcap / num(m?.supply, 1_000_000_000);
+  let priceSource: PumpToken['priceSource'];
+  if (priceUsd) priceSource = 'portal';
+  if (!priceUsd && mcap) {
+    // Same raw-supply normalisation as mapPumpCoin — never divide a market
+    // cap by raw units (1e15), or the price comes out 1e6× too low.
+    const supply = supplyToTokens(num(m?.supply, 1_000_000_000));
+    if (supply > 0) {
+      priceUsd = mcap / supply;
+      priceSource = 'mcap';
+    }
+  }
   return {
     mint,
     name: String(m?.name || '?'),
@@ -117,6 +146,7 @@ function mapPortalToken(m: any, solPrice: number): PumpToken | null {
     image_uri: m?.image || m?.image_uri || null,
     mcap,
     priceUsd,
+    priceSource,
     created_timestamp: Date.now(),
   };
 }
@@ -142,7 +172,10 @@ async function enrichPrices(tokens: PumpToken[]): Promise<void> {
       const p = byMint.get(t.mint);
       if (!p) continue;
       const price = num(p?.priceUsd);
-      if (price > 0) t.priceUsd = price;
+      if (price > 0) {
+        t.priceUsd = price;
+        t.priceSource = 'dexscreener';
+      }
       const mc = num(p?.marketCap) || num(p?.fdv);
       if (mc > 0) t.mcap = mc;
     }
@@ -482,7 +515,7 @@ export class SniperRoom {
       const tp2Pct = num(settings.tp2_pct, 300) / 100;
       const r = await db
         .prepare(
-          'INSERT INTO positions (symbol, name, mint, chain, source, entry_price, qty, amount_usd, sl_price, tp1_price, tp2_price, tp1_done, status, created_at, alpha_symbol, pair_address, base_qty, spot_symbol, score, reasoning, live) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          'INSERT INTO positions (symbol, name, mint, chain, source, entry_price, qty, amount_usd, sl_price, tp1_price, tp2_price, tp1_done, status, created_at, alpha_symbol, pair_address, base_qty, spot_symbol, score, reasoning, live, last_price, entry_price_source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         )
         .bind(
           token.symbol,
@@ -505,6 +538,8 @@ export class SniperRoom {
           null,
           `Pump.fun snipe via ${source} — mcap $${token.mcap ? Math.round(token.mcap).toLocaleString() : 'n/a'}`,
           0,
+          entry,
+          token.priceSource ?? 'curve',
         )
         .run();
       await db.prepare('UPDATE account SET balance = ? WHERE id = 1').bind(balance - buyUsd).run();
