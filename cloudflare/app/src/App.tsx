@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity as ActivityIcon, Bookmark, Briefcase, ChevronRight, Home as HomeIcon, Loader2, OctagonX,
   Power, Radar, RefreshCw, Search, Settings as SettingsIcon, ShieldAlert, TrendingDown,
-  TrendingUp, Wallet, X, Zap, Crosshair, Clock, Star,
+  TrendingUp, Trophy, Wallet, X, Zap, Crosshair, Star,
 } from 'lucide-react';
 import { api, apiAvailable, dexSearchDirect, fmtCompact, fmtPct, fmtPrice, fmtProfitFactor, fmtUsd, timeAgo, truncateMint } from './lib/api';
 import { fetchLiveQuotes, livePriceFor, type LiveQuote, type LiveQuoteMap } from './lib/livePrices';
@@ -26,6 +26,37 @@ const TABS: { id: Tab; label: string; icon: typeof HomeIcon }[] = [
   { id: 'activity', label: 'Activity', icon: ActivityIcon },
   { id: 'settings', label: 'Settings', icon: SettingsIcon },
 ];
+
+/** Tween a number toward its new value over ~300ms (ease-out cubic) so
+ *  balances, equity and P&L glide instead of jumping on every 10s live
+ *  refresh. Returns the currently displayed value. */
+function useTweenedNumber(value: number, duration = 300): number {
+  const [display, setDisplay] = useState(value);
+  const displayRef = useRef(value);
+  useEffect(() => {
+    const from = displayRef.current;
+    if (from === value) return;
+    let raf = 0;
+    const start = performance.now();
+    const step = (now: number) => {
+      const t = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const v = from + (value - from) * eased;
+      displayRef.current = v;
+      setDisplay(v);
+      if (t < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [value, duration]);
+  return display;
+}
+
+/** A USD amount that tweens to its new value instead of jumping. */
+function TweenUsd({ value, className }: { value: number; className?: string }) {
+  const v = useTweenedNumber(value);
+  return <span className={className}>{fmtUsd(v)}</span>;
+}
 
 // /api/health check names -> human labels for the header status pill.
 const HEALTH_LABELS: Record<string, string> = {
@@ -97,7 +128,6 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [health, setHealth] = useState<Record<string, string>>({});
   const [toast, setToast] = useState('');
-  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [analytics, setAnalytics] = useState<Analytics | null>(null);
 
   // -- Live price engine ---------------------------------------------------
@@ -263,7 +293,6 @@ export default function App() {
         setSniperSettings(picked);
       }
       setStateError('');
-      setLastUpdated(new Date());
     } catch (e: any) {
       setStateError(e?.message || 'Could not reach the Snipe Spirit Worker.');
     } finally { setLoading(false); }
@@ -487,7 +516,7 @@ export default function App() {
   const wsLive = sniperStatus?.wsConnected === true;
 
   return (
-    <div className="min-h-full pb-24 text-main md:pb-0">
+    <div className="min-h-full pb-28 text-main">
       <div className="relative w-full">
         <div className="header-container">
           <div className="brand-row">
@@ -504,28 +533,15 @@ export default function App() {
                 <option value="ETH">Ξ Ethereum (EVM)</option>
               </select>
             </div>
-            <div className="tab-nav hidden md:flex">
-              {TABS.map(({ id, label, icon: Icon }) => {
-                const active = tab === id;
-                const badge = id === 'positions' ? state?.positions?.length || 0 : id === 'sniper' ? sniperFeed.length : 0;
-                return (
-                  <button key={id} onClick={() => setTab(id)} aria-label={label} className={`tab-btn ${active ? 'active' : ''}`}>
-                    <Icon size={15} strokeWidth={active ? 2.5 : 2} />
-                    {label}
-                    {badge > 0 && <span className="tab-badge">{badge > 99 ? '99+' : badge}</span>}
-                  </button>
-                );
-              })}
-            </div>
           </div>
           <div className="top-bar">
             <div className="balances">
-              <div>Paper balance: <span className="bal-val">{state ? fmtUsd(state.balance) : '—'}</span></div>
+              <div>Paper balance: <span className="bal-val">{state ? <TweenUsd value={state.balance} /> : '—'}</span></div>
               {/* ONE equity everywhere: the same live-price equity the wallet
                   hero shows (cash + live value of open positions). The
                   Worker's own equity (last cron-tick prices) is only the
                   fallback when the live engine has no quotes yet. */}
-              <div>Equity: <span className="bal-val">{state ? fmtUsd(liveEquity ?? state.equity) : '—'}</span></div>
+              <div>Equity: <span className="bal-val">{state ? <TweenUsd value={liveEquity ?? state.equity} /> : '—'}</span></div>
               <div>Open: <span className="bal-val">{state ? `${state.positions.length} / ${state.settings.max_positions}` : '—'}</span></div>
             </div>
             <div className="controls">
@@ -542,16 +558,23 @@ export default function App() {
             </div>
           </div>
         </div>
-        {lastUpdated && (
-          <p className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
-            <Clock size={12} /> Last updated {lastUpdated.toLocaleTimeString()} · account refreshes every 30s · live prices every 10s
-            <button onClick={() => { loadState(); loadAnalytics(); setLiveRefreshNonce((n) => n + 1); }} className="ml-1 font-bold text-blue underline">Refresh now</button>
-            <span className={`ml-1 flex items-center gap-1 font-bold ${liveStale ? 'text-yellow' : 'text-green'}`}>
-              <span className={`h-2 w-2 rounded-full ${liveStale ? 'bg-yellow' : 'animate-pulseDot bg-green'}`} />
-              {liveAgeSec === null ? 'Connecting to live prices…' : liveStale ? `Live prices stale${liveError ? ` — ${liveError}` : ''} · last update ${liveAgeSec}s ago` : `LIVE · prices updated ${liveAgeSec}s ago`}
-            </span>
-          </p>
-        )}
+        {/* ONE honest freshness line for the whole page. The browser live
+            engine (10s DexScreener, direct from this device) is the primary
+            price source; the 30s /api/state refresh is only the backup. The
+            old dual lines ("Last updated … refreshes every 30s" AND
+            "LIVE · prices updated Xs ago") are gone — this line is the only
+            freshness claim on the page. */}
+        <p className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
+          <span className={`h-2 w-2 rounded-full ${liveStale ? 'bg-yellow' : 'animate-pulseDot bg-green'}`} />
+          <span className={`font-bold ${liveStale ? 'text-yellow' : 'text-green'}`}>
+            {liveAgeSec === null
+              ? 'Connecting to live prices…'
+              : liveStale
+                ? `Prices stale — last good fetch ${liveAgeSec}s ago${liveError ? ` (${liveError})` : ''}`
+                : `LIVE · updated ${liveAgeSec}s ago`}
+          </span>
+          <button onClick={() => { loadState(); loadAnalytics(); setLiveRefreshNonce((n) => n + 1); }} className="ml-1 font-bold text-blue underline">Refresh now</button>
+        </p>
 
         {stateError && (
           <div className="mt-4 flex items-start gap-2 bg-red/15 p-3 text-sm text-main ring-1 ring-red/30">
@@ -654,25 +677,27 @@ export default function App() {
         </div>
       )}
 
-      {/* Wallet-style bottom tab bar — phones only. Desktop keeps the top tabs. */}
-      <nav className="fixed inset-x-0 bottom-0 z-50 border-t border-line bg-white pb-[env(safe-area-inset-bottom)] shadow-[0_-2px_12px_rgba(15,23,42,0.08)] md:hidden" aria-label="Main navigation">
-        <div className="grid grid-cols-6">
+      {/* Stelix-style floating bottom menu — the ONLY navigation, on every
+          screen size. Centred floating rounded pill; the active tab is a
+          solid navy pill with white icon/text. The page carries bottom
+          padding (pb-28) so the bar never overlaps content. */}
+      <nav className="pointer-events-none fixed inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-50 flex justify-center px-3" aria-label="Main navigation">
+        <div className="pointer-events-auto flex items-center gap-0.5 rounded-full bg-white px-1.5 py-1.5 shadow-[0_10px_30px_rgba(15,23,42,0.20)] ring-1 ring-line sm:gap-1 sm:px-2">
           {TABS.map(({ id, label, icon: Icon }) => {
             const active = tab === id;
             const badge = id === 'positions' ? state?.positions?.length || 0 : id === 'sniper' ? sniperFeed.length : 0;
             return (
               <button key={id} onClick={() => setTab(id)} aria-label={label}
-                className={`relative flex flex-col items-center gap-0.5 py-2.5 text-[10px] font-bold ${active ? 'text-blue' : 'text-muted'}`}>
+                className={`relative flex min-w-[52px] flex-col items-center gap-0.5 rounded-full px-2.5 py-2 text-[10px] font-bold transition-all duration-200 active:scale-95 sm:px-3.5 sm:text-[11px] ${active ? 'bg-navy text-white shadow-sm' : 'text-slate-500 hover:bg-slate-100 hover:text-main'}`}>
                 <span className="relative">
                   <Icon size={20} strokeWidth={active ? 2.5 : 2} />
                   {badge > 0 && (
-                    <span className="absolute -right-2.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-blue px-1 text-[9px] font-black text-white">
+                    <span className={`absolute -right-2.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-black ${active ? 'bg-white text-navy' : 'bg-blue text-white'}`}>
                       {badge > 99 ? '99+' : badge}
                     </span>
                   )}
                 </span>
                 {label}
-                {active && <span className="absolute inset-x-6 top-0 h-0.5 rounded-full bg-blue" />}
               </button>
             );
           })}
@@ -702,6 +727,12 @@ function HomeTab({ state, analytics, equitySeries, killOn, onToggleKill, onGo, i
   const unrealised = state.positions.reduce((sum, p) => {
     const { price } = livePriceFor(p.mint, liveQuotes, p.last_price, p.entry_price);
     return sum + (price * p.qty - p.entry_price * p.qty);
+  }, 0);
+  // Live value of everything still held — the hero shows the balance as
+  // cash + open-positions value, so where the money sits is obvious.
+  const openValue = state.positions.reduce((sum, p) => {
+    const { price } = livePriceFor(p.mint, liveQuotes, p.last_price, p.entry_price);
+    return sum + price * p.qty;
   }, 0);
   return (
     <div className="animate-fadeUp mt-5 main-grid">
@@ -736,18 +767,18 @@ function HomeTab({ state, analytics, equitySeries, killOn, onToggleKill, onGo, i
           </span>
         </div>
         <p className="mt-3 text-xs font-semibold tracking-wide text-muted">Total balance</p>
-        <p className="text-5xl font-black tabular-nums tracking-tight text-main">{fmtUsd(equity)}</p>
+        <p className="text-5xl font-black tabular-nums tracking-tight text-main"><TweenUsd value={equity} /></p>
         <div className="mt-1 flex flex-wrap items-center gap-3 text-sm">
           <span className={`flex items-center gap-1 font-bold ${totalPnl >= 0 ? 'text-green' : 'text-red'}`}>
             {totalPnl >= 0 ? <TrendingUp size={15} /> : <TrendingDown size={15} />}
             {totalPnl >= 0 ? '+' : ''}{fmtUsd(totalPnl)} ({totalPnlPct.toFixed(2)}%) all-time
           </span>
-          <span className="text-muted">Cash <b className="text-main">{fmtUsd(state.balance)}</b></span>
+          <span className="text-muted">Cash <b className="text-main"><TweenUsd value={state.balance} /></b></span>
+          <span className="text-muted">In positions <b className="text-main"><TweenUsd value={openValue} /></b> · {state.positions.length} open</span>
           <span className={`font-bold ${unrealised >= 0 ? 'text-green' : 'text-red'}`}>
             Unrealised {unrealised >= 0 ? '+' : ''}{fmtUsd(unrealised)}
           </span>
         </div>
-        <p className="mt-1 text-[11px] text-muted">Balance updates live — prices refresh every 10 seconds from DexScreener, direct from your device. If DexScreener is slow or rate-limits, the last price is shown and marked stale.</p>
         <div className="mt-4">
           <EquityCurve data={equitySeries} height={110} />
           <p className="mt-1 text-center text-[11px] text-muted">Equity curve · from closed-trade P&amp;L</p>
@@ -1236,8 +1267,8 @@ function PositionRow({ p, quotes, onOpen }: { p: Position; quotes?: LiveQuoteMap
         </span>
       </span>
       <span className="shrink-0 text-right leading-tight">
-        <span className="block text-[15px] font-black tabular-nums">{fmtUsd(value)}</span>
-        <span className={`block text-xs font-bold ${pnl >= 0 ? 'text-green' : 'text-red'}`}>{pnl >= 0 ? '+' : ''}{fmtUsd(pnl)} ({pnlPct.toFixed(1)}%)</span>
+        <span className="block text-[15px] font-black tabular-nums"><TweenUsd value={value} /></span>
+        <span className={`block text-xs font-bold ${pnl >= 0 ? 'text-green' : 'text-red'}`}>{pnl >= 0 ? '+' : ''}<TweenUsd value={Math.abs(pnl)} /> ({pnlPct.toFixed(1)}%)</span>
       </span>
       <ChevronRight size={16} className="shrink-0 text-muted" />
     </button>
@@ -1267,10 +1298,9 @@ function PositionsTab({ positions, onChanged, onToast, liveQuotes, liveAgeSec, l
           <RefreshCw size={14} /> Check SL/TP now
         </button>
       </div>
-      <p className={`mt-2 flex items-center gap-1.5 text-xs font-bold ${liveStale ? 'text-yellow' : 'text-green'}`}>
-        <span className={`h-2 w-2 rounded-full ${liveStale ? 'bg-yellow' : 'animate-pulseDot bg-green'}`} />
-        {liveAgeSec === null ? 'Connecting to live prices…' : liveStale ? `Live prices stale · last update ${liveAgeSec}s ago` : `Live prices · updated ${liveAgeSec}s ago — tap a position for its chart and SL / TP`}
-      </p>
+      {/* Freshness lives in the one line under the header — this tab keeps
+          only the tap hint, not a second copy of the same claim. */}
+      <p className="mt-2 text-xs text-muted">Tap a position for its chart and SL / TP — prices follow the live feed shown at the top of the page.</p>
       {positions.length === 0 ? (
         <div className="mt-6 bg-panel p-6 text-center ring-1 ring-line">
           <Briefcase size={28} className="mx-auto text-blue" />
@@ -1320,6 +1350,14 @@ function ActivityTab({ trades, analytics, sniperEvents, activityError, onRetryAc
     return true;
   });
   const sniperBuys = (sniperEvents || []).filter((e) => e.event === 'BOUGHT');
+  // Largest closed trade by P&L — the wallet hero's balance is mostly this
+  // one trade (yellbag +$439,547.57 TP2), so it gets its own highlight card
+  // instead of hiding in the list. Only closed trades carry a pnl.
+  const bestTrade = useMemo(() => {
+    const closed = rows.filter((t) => t.pnl !== null && t.pnl !== undefined);
+    if (!closed.length) return null;
+    return closed.reduce((best, t) => ((t.pnl ?? 0) > (best.pnl ?? 0) ? t : best));
+  }, [rows]);
   return (
     <div className="animate-fadeUp mt-5">
       <h2 className="text-xl font-black">Activity</h2>
@@ -1333,6 +1371,26 @@ function ActivityTab({ trades, analytics, sniperEvents, activityError, onRetryAc
         <p className="mt-1 text-xs text-muted">
           {analytics.totalTrades} closed · {analytics.winRate}% win rate · profit factor {fmtProfitFactor(analytics.profitFactor, analytics.losses)} · total P&amp;L {fmtUsd(analytics.totalPnl)}
         </p>
+      )}
+      {bestTrade && (
+        <div className="mt-3 flex items-start gap-3 rounded-xl bg-blue/5 p-4 ring-1 ring-blue/25">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue text-white">
+            <Trophy size={18} />
+          </span>
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold tracking-wide text-muted">Largest closed trade — where most of the balance came from</p>
+            <p className="mt-0.5 text-[15px] font-black text-main">
+              {bestTrade.symbol} · {bestTrade.side} ·{' '}
+              <span className={(bestTrade.pnl ?? 0) >= 0 ? 'text-green' : 'text-red'}>
+                {(bestTrade.pnl ?? 0) >= 0 ? '+' : ''}{fmtUsd(bestTrade.pnl ?? 0)}
+              </span>
+            </p>
+            <p className="mt-0.5 text-xs text-muted">
+              {timeAgo(bestTrade.created_at)} · {bestTrade.qty.toLocaleString()} @ {fmtPrice(bestTrade.price)}
+              {bestTrade.note ? ` · ${bestTrade.note}` : ''}
+            </p>
+          </div>
+        </div>
       )}
       <div className="mt-3 flex flex-wrap gap-2">
         {(['all', 'buys', 'sells', 'auto', 'manual'] as const).map((f) => (
