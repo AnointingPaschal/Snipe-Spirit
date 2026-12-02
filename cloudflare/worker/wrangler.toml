@@ -24,5 +24,13 @@ database_id = "1e39b85a-4d90-49a8-a7e9-3406cafda2a0"
 [triggers]
 crons = ["* * * * *"]
 
+# Pump.fun sniper Durable Object — holds the PumpPortal WS + 15s poll alarm.
+[durable_objects]
+bindings = [{ name = "SNIPER_ROOM", class_name = "SniperRoom" }]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SniperRoom"]
+
 [observability]
 enabled = true
