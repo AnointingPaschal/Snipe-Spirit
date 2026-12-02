@@ -152,6 +152,18 @@ export const fmtPct = (n?: number) => {
   return (n >= 0 ? '+' : '') + n.toFixed(1) + '%';
 };
 
+/** Profit factor never shows scientific notation: the raw ratio can be
+ *  astronomical (the yellbag fantasy trade made it 3.959e+21, and
+ *  Number.toFixed() itself returns exponential notation above 1e21).
+ *  '—' when there are no losing trades to divide by, '999+' above 999,
+ *  otherwise 2 decimals. */
+export const fmtProfitFactor = (pf: number | null | undefined, losses: number): string => {
+  if (!losses || losses <= 0) return '—';
+  if (pf === null || pf === undefined || !Number.isFinite(pf)) return '—';
+  if (pf > 999) return '999+';
+  return pf.toFixed(2);
+};
+
 export const timeAgo = (iso?: string | null) => {
   if (!iso) return '';
   const s = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
