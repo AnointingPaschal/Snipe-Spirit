@@ -20,7 +20,7 @@ function TokenLogo({ token, size = 48 }: { token: Token; size?: number }) {
   return (
     <div
       style={{ width: size, height: size }}
-      className="flex shrink-0 items-center justify-center bg-green text-xl font-black text-black"
+      className="flex shrink-0 items-center justify-center bg-green text-xl font-black text-white"
     >
       {(token.symbol || '?').slice(0, 1)}
     </div>
@@ -121,7 +121,7 @@ export default function TokenSheet({
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-xl font-black">{token.symbol}</h2>
-                <span className=" bg-green px-2 py-0.5 text-[10px] font-black uppercase tracking-wide text-black">
+                <span className=" bg-green px-2 py-0.5 text-[10px] font-black tracking-wide text-white">
                   {token.source === 'alpha' ? 'Binance Alpha' : token.source === 'pumpfun' ? 'pump.fun' : 'Solana'}
                 </span>
               </div>
@@ -136,7 +136,7 @@ export default function TokenSheet({
 
         <div className="mt-4 flex items-end justify-between">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-muted">Price</p>
+            <p className="text-xs font-semibold tracking-wide text-muted">Price</p>
             <p className="text-3xl font-black tabular-nums">{fmtPrice(token.priceUsd)}</p>
           </div>
           <div className={`flex items-center gap-1 px-2.5 py-1 text-sm font-bold ${(token.change24h ?? 0) >= 0 ? 'bg-green/15 text-green' : 'bg-red/15 text-red'}`}>
@@ -157,7 +157,7 @@ export default function TokenSheet({
             ['24h volume', fmtCompact(token.volume24h || 0)],
           ].map(([label, value]) => (
             <div key={label} className=" bg-panel p-3">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">{label}</p>
+              <p className="text-[11px] font-semibold tracking-wide text-muted">{label}</p>
               <p className="mt-0.5 text-sm font-black">{value}</p>
             </div>
           ))}
@@ -194,21 +194,21 @@ export default function TokenSheet({
           </div>
           <div className="grid grid-cols-2 gap-2">
             <label className=" bg-panel p-3">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">Amount ({isLive ? 'real USDC' : 'paper USDC'})</span>
+              <span className="text-[11px] font-semibold tracking-wide text-muted">Amount ({isLive ? 'real USDC' : 'paper USDC'})</span>
               <input type="number" min={1} value={amount} onChange={(e) => setAmount(e.target.value)} className="mt-1 w-full bg-transparent text-lg font-black outline-none" />
             </label>
             <label className=" bg-panel p-3">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">Stop-loss %</span>
+              <span className="text-[11px] font-semibold tracking-wide text-muted">Stop-loss %</span>
               <input type="number" min={1} max={90} value={sl} onChange={(e) => setSl(e.target.value)} className="mt-1 w-full bg-transparent text-lg font-black outline-none" />
               <span className="text-xs text-muted">exits @ {fmtPrice(slPrice)}</span>
             </label>
             <label className=" bg-panel p-3">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">Take-profit 1 %</span>
+              <span className="text-[11px] font-semibold tracking-wide text-muted">Take-profit 1 %</span>
               <input type="number" min={1} value={tp1} onChange={(e) => setTp1(e.target.value)} className="mt-1 w-full bg-transparent text-lg font-black outline-none" />
               <span className="text-xs text-muted">sells 50% @ {fmtPrice(tp1Price)}</span>
             </label>
             <label className=" bg-panel p-3">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">Take-profit 2 %</span>
+              <span className="text-[11px] font-semibold tracking-wide text-muted">Take-profit 2 %</span>
               <input type="number" min={1} value={tp2} onChange={(e) => setTp2(e.target.value)} className="mt-1 w-full bg-transparent text-lg font-black outline-none" />
               <span className="text-xs text-muted">sells rest @ {fmtPrice(tp2Price)}</span>
             </label>
@@ -220,7 +220,7 @@ export default function TokenSheet({
         <button
           onClick={buy}
           disabled={busy}
-          className={`mt-5 w-full py-4 text-base font-black transition active:scale-[0.98] disabled:opacity-60 ${isLive ? 'bg-red text-black' : 'btn btn-green'}`}
+          className={`mt-5 w-full py-4 text-base font-black transition active:scale-[0.98] disabled:opacity-60 ${isLive ? 'bg-red text-white' : 'btn btn-green'}`}
         >
           {busy ? (isLive ? 'Placing LIVE buy…' : 'Placing paper buy…') : `Buy ${token.symbol} — ${fmtUsd(Number(amount) || 0)} ${isLive ? 'LIVE (real money)' : 'paper'}`}
         </button>
