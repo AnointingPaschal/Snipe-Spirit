@@ -34,6 +34,11 @@ const PUMPPORTAL_WS = 'wss://pumpportal.fun/api/data';
 const STARTING_BALANCE = 10000;
 
 const num = (v: unknown, d = 0) => {
+  // A missing value (null / undefined / '') must use the default: Number(null)
+  // is 0, which silently turned defaults into 0 (e.g. a missing total_supply
+  // became 0 instead of the standard 1,000,000,000). An explicit 0 still
+  // means 0.
+  if (v === null || v === undefined || v === '') return d;
   const n = Number(v);
   return Number.isFinite(n) ? n : d;
 };
