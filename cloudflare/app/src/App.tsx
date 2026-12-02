@@ -4,7 +4,7 @@ import {
   Power, Radar, RefreshCw, Search, Settings as SettingsIcon, ShieldAlert, TrendingDown,
   TrendingUp, Wallet, X, Zap, Crosshair, Clock, Star,
 } from 'lucide-react';
-import { api, apiAvailable, dexSearchDirect, fmtCompact, fmtPct, fmtPrice, fmtUsd, timeAgo } from './lib/api';
+import { api, apiAvailable, dexSearchDirect, fmtCompact, fmtPct, fmtPrice, fmtUsd, timeAgo, truncateMint } from './lib/api';
 import {
   DEFAULT_SETTINGS, DEFAULT_SNIPER_SETTINGS,
   type Analytics, type Position, type Settings, type SniperLogEntry, type SniperSettings,
@@ -730,6 +730,7 @@ function SniperTab({ feed, log, settings, setSettings, status, loading, busy, sa
                     <span className="shrink-0 rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold text-muted">{ageSeconds(t.detected_at)}s ago</span>
                   </div>
                   <p className="truncate text-xs text-muted">{t.name}</p>
+                  <p className="truncate font-mono text-[11px] text-muted/70" title={t.mint}>{truncateMint(t.mint)}</p>
                   <p className="text-[11px] font-semibold text-muted">
                     Mcap {t.mcap ? fmtCompact(t.mcap) : '—'}{t.price_usd ? ` · ${fmtPrice(t.price_usd)}` : ' · price pending'}
                   </p>
@@ -764,6 +765,7 @@ function SniperTab({ feed, log, settings, setSettings, status, loading, busy, sa
                     {e.event}
                   </span>
                   <b className="text-sm">{e.symbol}</b>
+                  <span className="shrink-0 font-mono text-[11px] text-muted" title={e.mint}>{truncateMint(e.mint)}</span>
                   <span className="ml-auto text-[11px] text-muted">{timeAgo(e.created_at)} · via {e.source}</span>
                 </div>
                 <p className="mt-1 text-xs leading-relaxed text-white/80">{e.detail}</p>
