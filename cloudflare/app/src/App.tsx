@@ -4,7 +4,7 @@ import {
   Power, Radar, RefreshCw, Search, Settings as SettingsIcon, ShieldAlert, TrendingDown,
   TrendingUp, Wallet, X, Zap, Crosshair, Clock, Star,
 } from 'lucide-react';
-import { api, apiAvailable, dexSearchDirect, fmtCompact, fmtPct, fmtPrice, fmtUsd, timeAgo, truncateMint } from './lib/api';
+import { api, apiAvailable, dexSearchDirect, fmtCompact, fmtPct, fmtPrice, fmtProfitFactor, fmtUsd, timeAgo, truncateMint } from './lib/api';
 import { fetchLiveQuotes, livePriceFor, type LiveQuote, type LiveQuoteMap } from './lib/livePrices';
 import {
   DEFAULT_SETTINGS, DEFAULT_SNIPER_SETTINGS,
@@ -772,7 +772,7 @@ function HomeTab({ state, analytics, equitySeries, killOn, onToggleKill, onGo, i
         {analytics && analytics.totalTrades > 0 ? (
           <div className="mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
             {[
-              ['Profit factor', pf === Infinity ? '∞' : pf.toFixed(2)],
+              ['Profit factor', fmtProfitFactor(pf, analytics?.losses ?? 0)],
               ['Avg win', fmtUsd(analytics.avgWin)],
               ['Avg loss', fmtUsd(analytics.avgLoss)],
               ['Best trade', fmtUsd(analytics.best)],
@@ -1331,7 +1331,7 @@ function ActivityTab({ trades, analytics, sniperEvents, activityError, onRetryAc
       )}
       {analytics && analytics.totalTrades > 0 && (
         <p className="mt-1 text-xs text-muted">
-          {analytics.totalTrades} closed · {analytics.winRate}% win rate · profit factor {analytics.profitFactor === Infinity ? '∞' : analytics.profitFactor.toFixed(2)} · total P&amp;L {fmtUsd(analytics.totalPnl)}
+          {analytics.totalTrades} closed · {analytics.winRate}% win rate · profit factor {fmtProfitFactor(analytics.profitFactor, analytics.losses)} · total P&amp;L {fmtUsd(analytics.totalPnl)}
         </p>
       )}
       <div className="mt-3 flex flex-wrap gap-2">
