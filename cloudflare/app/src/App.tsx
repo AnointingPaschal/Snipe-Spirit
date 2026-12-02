@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Activity as ActivityIcon, Bookmark, Briefcase, Home as HomeIcon, Loader2, OctagonX,
+  Activity as ActivityIcon, Bookmark, Briefcase, ChevronRight, Home as HomeIcon, Loader2, OctagonX,
   Power, Radar, RefreshCw, Search, Settings as SettingsIcon, ShieldAlert, TrendingDown,
   TrendingUp, Wallet, X, Zap, Crosshair, Clock, Star,
 } from 'lucide-react';
 import { api, apiAvailable, dexSearchDirect, fmtCompact, fmtPct, fmtPrice, fmtUsd, timeAgo, truncateMint } from './lib/api';
+import { fetchLiveQuotes, livePriceFor, type LiveQuote, type LiveQuoteMap } from './lib/livePrices';
 import {
   DEFAULT_SETTINGS, DEFAULT_SNIPER_SETTINGS,
   type Analytics, type Position, type Settings, type SniperLogEntry, type SniperSettings,
   type SniperToken, type State, type Token, type Trade, type WatchItem,
 } from './lib/types';
 import TokenSheet from './components/TokenSheet';
-import { EquityCurve, ProgressBar, Sparkline } from './components/charts';
+import PositionDetail from './components/PositionDetail';
+import { EquityCurve, Sparkline } from './components/charts';
 
 type Tab = 'home' | 'sniper' | 'scanner' | 'positions' | 'activity' | 'settings';
 
@@ -96,6 +98,64 @@ export default function App() {
   const [toast, setToast] = useState('');
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [analytics, setAnalytics] = useState<Analytics | null>(null);
+
+  // -- Live price engine ---------------------------------------------------
+  // The Worker only reprices positions on its 1-minute cron tick, and when
+  // DexScreener is down from the Worker's egress IP the prices go stale —
+  // that is why the app looked "dormant". The browser fetches DexScreener
+  // directly (its own device/IP) every 10s for every open position, so
+  // prices and P&L move between ticks. A failed fetch keeps the last known
+  // prices and is shown as stale — never silently frozen, never invented.
+  const [liveQuotes, setLiveQuotes] = useState<LiveQuoteMap>({});
+  const [liveFetchedAt, setLiveFetchedAt] = useState<Date | null>(null);
+  const [liveFailed, setLiveFailed] = useState(false);
+  const [nowTick, setNowTick] = useState(Date.now());
+  const liveFetchingRef = useRef(false);
+  useEffect(() => {
+    const t = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const liveMints = useMemo(
+    () => (state?.positions || []).map((p) => p.mint).filter(Boolean),
+    [state?.positions],
+  );
+  const liveMintsKey = liveMints.join(',');
+  useEffect(() => {
+    if (!liveMintsKey) return;
+    let cancelled = false;
+    const run = async () => {
+      if (liveFetchingRef.current) return;
+      liveFetchingRef.current = true;
+      try {
+        const quotes = await fetchLiveQuotes(liveMintsKey.split(','));
+        if (cancelled) return;
+        setLiveQuotes((prev) => ({ ...prev, ...quotes }));
+        setLiveFetchedAt(new Date());
+        setLiveFailed(false);
+      } catch {
+        if (!cancelled) setLiveFailed(true);
+      } finally {
+        liveFetchingRef.current = false;
+      }
+    };
+    run();
+    const t = setInterval(run, 10000);
+    return () => { cancelled = true; clearInterval(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveMintsKey]);
+  // Seconds since the last successful live-price fetch (null = never yet).
+  const liveAgeSec = liveFetchedAt ? Math.max(0, Math.floor((nowTick - liveFetchedAt.getTime()) / 1000)) : null;
+  const liveStale = liveAgeSec === null || liveAgeSec >= 30 || liveFailed;
+  // Live equity: cash balance + live value of every open position.
+  const liveEquity = useMemo(() => {
+    if (!state) return null;
+    return state.balance + state.positions.reduce((sum, p) => {
+      const { price } = livePriceFor(p.mint, liveQuotes, p.last_price, p.entry_price);
+      return sum + price * p.qty;
+    }, 0);
+  }, [state, liveQuotes]);
+  // Position currently open in the token-detail sheet (wallet tap).
+  const [detailPosition, setDetailPosition] = useState<Position | null>(null);
 
   const [modeSheetOpen, setModeSheetOpen] = useState(false);
   const [modeBusy, setModeBusy] = useState(false);
@@ -384,7 +444,7 @@ export default function App() {
   const wsLive = sniperStatus?.wsConnected === true;
 
   return (
-    <div className="min-h-full text-main">
+    <div className="min-h-full pb-24 text-main md:pb-0">
       <div className="relative w-full">
         <div className="header-container">
           <div className="brand-row">
@@ -401,7 +461,7 @@ export default function App() {
                 <option value="ETH">Ξ Ethereum (EVM)</option>
               </select>
             </div>
-            <div className="tab-nav">
+            <div className="tab-nav hidden md:flex">
               {TABS.map(({ id, label, icon: Icon }) => {
                 const active = tab === id;
                 const badge = id === 'positions' ? state?.positions?.length || 0 : id === 'sniper' ? sniperFeed.length : 0;
@@ -436,9 +496,13 @@ export default function App() {
           </div>
         </div>
         {lastUpdated && (
-          <p className="mt-2 flex items-center gap-1.5 text-[11px] text-muted">
+          <p className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
             <Clock size={12} /> Last updated {lastUpdated.toLocaleTimeString()} · auto-refreshes every 30s
             <button onClick={() => { loadState(); loadAnalytics(); }} className="ml-1 font-bold text-blue underline">Refresh now</button>
+            <span className={`ml-1 flex items-center gap-1 font-bold ${liveStale ? 'text-yellow' : 'text-green'}`}>
+              <span className={`h-2 w-2 rounded-full ${liveStale ? 'bg-yellow' : 'animate-pulseDot bg-green'}`} />
+              {liveAgeSec === null ? 'Connecting to live prices…' : liveStale ? `Live prices stale · last update ${liveAgeSec}s ago` : `LIVE · prices updated ${liveAgeSec}s ago`}
+            </span>
           </p>
         )}
 
@@ -459,7 +523,8 @@ export default function App() {
         )}
 
         {!loading && tab === 'home' && state && (
-          <HomeTab state={state} analytics={analytics} equitySeries={equitySeries} killOn={killOn} onToggleKill={toggleKill} onGo={setTab} isLive={isLive} onOpenMode={() => { setModeMissing([]); setModeSheetOpen(true); }} />
+          <HomeTab state={state} analytics={analytics} equitySeries={equitySeries} killOn={killOn} onToggleKill={toggleKill} onGo={setTab} isLive={isLive} onOpenMode={() => { setModeMissing([]); setModeSheetOpen(true); }}
+            liveQuotes={liveQuotes} liveAgeSec={liveAgeSec} liveStale={liveStale} liveEquity={liveEquity} onOpenPosition={setDetailPosition} />
         )}
         {!loading && tab === 'sniper' && state && (
           <SniperTab
@@ -481,7 +546,10 @@ export default function App() {
             watchlist={watchlist} watchLoading={watchLoading} onWatchChanged={loadWatchlist} onToast={setToast}
           />
         )}
-        {!loading && tab === 'positions' && state && <PositionsTab positions={state.positions} onChanged={() => { loadState(); loadAnalytics(); }} onToast={setToast} />}
+        {!loading && tab === 'positions' && state && (
+          <PositionsTab positions={state.positions} onChanged={() => { loadState(); loadAnalytics(); }} onToast={setToast}
+            liveQuotes={liveQuotes} liveAgeSec={liveAgeSec} liveStale={liveStale} onOpenPosition={setDetailPosition} />
+        )}
         {!loading && tab === 'activity' && state && <ActivityTab trades={state.trades} analytics={analytics} />}
         {!loading && tab === 'settings' && state && (
           <SettingsTab form={form} setForm={setForm} saving={saving} onSave={saveSettings}
@@ -494,6 +562,18 @@ export default function App() {
 
       {selected && state && (
         <TokenSheet token={selected} settings={state.settings} isLive={isLive} onClose={() => setSelected(null)} onBought={(m) => { setToast(m); loadState(); loadAnalytics(); }} />
+      )}
+
+      {detailPosition && state && (
+        <PositionDetail
+          position={detailPosition}
+          quote={liveQuotes[detailPosition.mint.toLowerCase()] || null}
+          liveAgeSec={liveAgeSec}
+          isLive={isLive}
+          onClose={() => setDetailPosition(null)}
+          onChanged={() => { loadState(); loadAnalytics(); }}
+          onToast={setToast}
+        />
       )}
 
       {modeSheetOpen && state && (
@@ -516,17 +596,53 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* Wallet-style bottom tab bar — phones only. Desktop keeps the top tabs. */}
+      <nav className="fixed inset-x-0 bottom-0 z-50 border-t border-line bg-white pb-[env(safe-area-inset-bottom)] shadow-[0_-2px_12px_rgba(15,23,42,0.08)] md:hidden" aria-label="Main navigation">
+        <div className="grid grid-cols-6">
+          {TABS.map(({ id, label, icon: Icon }) => {
+            const active = tab === id;
+            const badge = id === 'positions' ? state?.positions?.length || 0 : id === 'sniper' ? sniperFeed.length : 0;
+            return (
+              <button key={id} onClick={() => setTab(id)} aria-label={label}
+                className={`relative flex flex-col items-center gap-0.5 py-2.5 text-[10px] font-bold ${active ? 'text-blue' : 'text-muted'}`}>
+                <span className="relative">
+                  <Icon size={20} strokeWidth={active ? 2.5 : 2} />
+                  {badge > 0 && (
+                    <span className="absolute -right-2.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-blue px-1 text-[9px] font-black text-white">
+                      {badge > 99 ? '99+' : badge}
+                    </span>
+                  )}
+                </span>
+                {label}
+                {active && <span className="absolute inset-x-6 top-0 h-0.5 rounded-full bg-blue" />}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
     </div>
   );
 }
 
 /* ------------------------------------------------------------------ Home */
-function HomeTab({ state, analytics, equitySeries, killOn, onToggleKill, onGo, isLive, onOpenMode }: {
+function HomeTab({ state, analytics, equitySeries, killOn, onToggleKill, onGo, isLive, onOpenMode, liveQuotes, liveAgeSec, liveStale, liveEquity, onOpenPosition }: {
   state: State; analytics: Analytics | null; equitySeries: number[]; killOn: boolean; onToggleKill: () => void; onGo: (t: Tab) => void;
   isLive: boolean; onOpenMode: () => void;
+  liveQuotes: LiveQuoteMap; liveAgeSec: number | null; liveStale: boolean; liveEquity: number | null;
+  onOpenPosition: (p: Position) => void;
 }) {
   const winRate = analytics?.winRate ?? 0;
   const pf = analytics?.profitFactor ?? 0;
+  // Live wallet totals — equity and P&L recomputed from the 10-second
+  // DexScreener quotes, so the hero moves between Worker ticks too.
+  const equity = liveEquity ?? state.equity;
+  const totalPnl = equity - 10000;
+  const totalPnlPct = (totalPnl / 10000) * 100;
+  const unrealised = state.positions.reduce((sum, p) => {
+    const { price } = livePriceFor(p.mint, liveQuotes, p.last_price, p.entry_price);
+    return sum + (price * p.qty - p.amount_usd);
+  }, 0);
   return (
     <div className="animate-fadeUp mt-5 main-grid">
       <section className={`span-2 p-5 ring-1 ${isLive ? 'bg-red/20 ring-red/40' : 'bg-panel ring-line'}`}>
@@ -553,18 +669,25 @@ function HomeTab({ state, analytics, equitySeries, killOn, onToggleKill, onGo, i
       <section className="panel p-5">
         <div className="flex items-center justify-between">
           <p className="flex items-center gap-1.5 text-xs font-bold tracking-wide text-muted">
-            <Wallet size={14} /> {isLive ? 'Paper balance (virtual)' : 'Paper balance'}
+            <Wallet size={14} /> {isLive ? 'Live wallet' : 'Paper wallet'}
           </p>
-          <span className=" bg-green px-2 py-1 text-[10px] font-black tracking-wider text-white">Virtual $10,000 start</span>
-        </div>
-        <p className="mt-2 text-4xl font-black tabular-nums text-main">{fmtUsd(state.balance)}</p>
-        <div className="mt-1 flex flex-wrap items-center gap-3 text-sm">
-          <span className="text-muted">Equity <b className="text-main">{fmtUsd(state.equity)}</b></span>
-          <span className={`flex items-center gap-1 font-bold ${(state.realizedPnl ?? 0) >= 0 ? 'text-green' : 'text-red'}`}>
-            {(state.realizedPnl ?? 0) >= 0 ? <TrendingUp size={15} /> : <TrendingDown size={15} />}
-            {fmtUsd(state.realizedPnl ?? 0)} realised
+          <span className={`px-2 py-1 text-[10px] font-black tracking-wider ${isLive ? 'bg-red text-white' : 'bg-green text-white'}`}>
+            {isLive ? '● LIVE' : '● PAPER'} · Virtual $10,000 start
           </span>
         </div>
+        <p className="mt-3 text-xs font-semibold tracking-wide text-muted">Total balance</p>
+        <p className="text-5xl font-black tabular-nums tracking-tight text-main">{fmtUsd(equity)}</p>
+        <div className="mt-1 flex flex-wrap items-center gap-3 text-sm">
+          <span className={`flex items-center gap-1 font-bold ${totalPnl >= 0 ? 'text-green' : 'text-red'}`}>
+            {totalPnl >= 0 ? <TrendingUp size={15} /> : <TrendingDown size={15} />}
+            {totalPnl >= 0 ? '+' : ''}{fmtUsd(totalPnl)} ({totalPnlPct.toFixed(2)}%) all-time
+          </span>
+          <span className="text-muted">Cash <b className="text-main">{fmtUsd(state.balance)}</b></span>
+          <span className={`font-bold ${unrealised >= 0 ? 'text-green' : 'text-red'}`}>
+            Unrealised {unrealised >= 0 ? '+' : ''}{fmtUsd(unrealised)}
+          </span>
+        </div>
+        <p className="mt-1 text-[11px] text-muted">Balance updates live — prices refresh every 10 seconds from DexScreener, direct from your device.</p>
         <div className="mt-4">
           <EquityCurve data={equitySeries} height={110} />
           <p className="mt-1 text-center text-[11px] text-muted">Equity curve · from closed-trade P&amp;L</p>
@@ -654,17 +777,31 @@ function HomeTab({ state, analytics, equitySeries, killOn, onToggleKill, onGo, i
         </div>
       </section>
 
-      {state.positions.length > 0 && (
-        <section className="span-2">
-          <div className="mb-2 flex items-center justify-between">
-            <p className="text-sm font-black">Open positions</p>
-            <button onClick={() => onGo('positions')} className="text-xs font-bold text-blue">View all →</button>
+      <section className="span-2">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <p className="flex items-center gap-2 text-sm font-black">
+            Assets
+            <span className={`flex items-center gap-1 text-[11px] font-bold ${liveStale ? 'text-yellow' : 'text-green'}`}>
+              <span className={`h-2 w-2 rounded-full ${liveStale ? 'bg-yellow' : 'animate-pulseDot bg-green'}`} />
+              {liveAgeSec === null ? 'Connecting…' : liveStale ? `Stale · ${liveAgeSec}s ago` : `Live · ${liveAgeSec}s ago`}
+            </span>
+          </p>
+          <button onClick={() => onGo('positions')} className="text-xs font-bold text-blue">View all →</button>
+        </div>
+        {state.positions.length === 0 ? (
+          <div className="panel p-6 text-center">
+            <Wallet size={28} className="mx-auto text-blue" />
+            <p className="mt-3 font-black">Your wallet is empty</p>
+            <p className="mt-1 text-sm text-muted">Buy a token from the Scanner or let the Sniper catch the next pump.fun launch — it will show up here with a live price.</p>
+            <button onClick={() => onGo('scanner')} className="btn btn-green mt-4 px-5 py-3 text-sm font-black">Scan for trades →</button>
           </div>
+        ) : (
           <div className="space-y-2">
-            {state.positions.slice(0, 3).map((p) => <PositionRow key={p.id} p={p} compact />)}
+            {state.positions.map((p) => <PositionRow key={p.id} p={p} quotes={liveQuotes} onOpen={onOpenPosition} />)}
           </div>
-        </section>
-      )}
+        )}
+        <p className="mt-2 text-[11px] text-muted">Tap any asset for its live chart, market stats, safety checks and SL / TP. Values refresh every 10 seconds.</p>
+      </section>
     </div>
   );
 }
@@ -1005,45 +1142,49 @@ function ScannerTab({ source, setSource, sort, setSort, tokens, loading, note, q
 }
 
 /* ------------------------------------------------------------ Positions */
-function PositionRow({ p, compact }: { p: Position; compact?: boolean }) {
-  const price = p.last_price ?? p.entry_price;
-  const pnl = p.pnl_usd ?? (price * p.qty - p.amount_usd);
+/** Wallet asset row — one open position, live-priced. The holding value and
+ *  P&L recompute from the 10-second DexScreener quotes, so the numbers move
+ *  between Worker ticks. Tapping opens the token detail sheet. */
+function PositionRow({ p, quotes, onOpen }: { p: Position; quotes?: LiveQuoteMap; onOpen?: (p: Position) => void }) {
+  const [logoBroken, setLogoBroken] = useState(false);
+  const quote = quotes?.[p.mint.toLowerCase()];
+  const { price, live } = livePriceFor(p.mint, quotes || {}, p.last_price, p.entry_price);
+  const value = price * p.qty;
+  const pnl = value - p.amount_usd;
   const pnlPct = p.amount_usd ? (pnl / p.amount_usd) * 100 : 0;
-  const span = p.tp2_price - p.sl_price;
-  const posPct = span > 0 ? Math.max(0, Math.min(100, ((price - p.sl_price) / span) * 100)) : 50;
+  const change24h = quote?.change24h ?? null;
   return (
-    <div className="panel p-4">
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center bg-green text-lg font-black text-white">{(p.symbol || '?').slice(0, 1)}</div>
-          <div>
-            <p className="font-black">{p.symbol} <span className="ml-1 bg-panel px-2 py-0.5 text-[10px] font-bold text-main">{p.source === 'alpha' ? 'Alpha' : p.source === 'pumpfun' ? 'pump.fun' : 'Solana'}</span></p>
-            <p className="text-xs text-muted">Entry {fmtPrice(p.entry_price)} · {timeAgo(p.created_at)}</p>
-          </div>
-        </div>
-        <div className="text-right">
-          <p className="font-black tabular-nums">{fmtPrice(price)}</p>
-          <p className={`text-xs font-bold ${pnl >= 0 ? 'text-green' : 'text-red'}`}>{pnl >= 0 ? '+' : ''}{fmtUsd(pnl)} ({pnlPct.toFixed(1)}%)</p>
-        </div>
-      </div>
-      {!compact && (
-        <>
-          <div className="mt-3">
-            <div className="mb-1 flex justify-between text-[11px] font-bold text-muted">
-              <span>SL {fmtPrice(p.sl_price)}</span>
-              <span>TP1 {fmtPrice(p.tp1_price)}{p.tp1_done ? ' ✓ done' : ''}</span>
-              <span>TP2 {fmtPrice(p.tp2_price)}</span>
-            </div>
-            <ProgressBar value={posPct} tone={pnl >= 0 ? 'gain' : 'loss'} />
-          </div>
-          <p className="mt-2 text-xs text-muted">Size {fmtUsd(p.amount_usd)} · {p.qty.toFixed(4)} {p.symbol}</p>
-        </>
+    <button onClick={() => onOpen?.(p)} className="panel flex w-full flex-row items-center gap-3 p-3.5 text-left transition active:scale-[0.99]">
+      {quote?.iconUrl && !logoBroken ? (
+        <img src={quote.iconUrl} alt="" className="h-11 w-11 shrink-0 rounded-full bg-panel object-cover" onError={() => setLogoBroken(true)} />
+      ) : (
+        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-green text-lg font-black text-white">{(p.symbol || '?').slice(0, 1)}</div>
       )}
-    </div>
+      <span className="min-w-0 flex-1 leading-tight">
+        <span className="flex items-center gap-2">
+          <b className="truncate text-[15px]">{p.symbol}</b>
+          <span className="shrink-0 rounded bg-panel px-2 py-0.5 text-[10px] font-bold text-main ring-1 ring-line">{p.source === 'alpha' ? 'Alpha' : p.source === 'pumpfun' ? 'pump.fun' : 'Solana'}</span>
+          {change24h !== null && (
+            <span className={`shrink-0 text-[11px] font-bold ${change24h >= 0 ? 'text-green' : 'text-red'}`}>{fmtPct(change24h)}</span>
+          )}
+        </span>
+        <span className="mt-0.5 block truncate text-xs text-muted">
+          {p.name} · {fmtPrice(price)}{live ? '' : ' · last known'}
+        </span>
+      </span>
+      <span className="shrink-0 text-right leading-tight">
+        <span className="block text-[15px] font-black tabular-nums">{fmtUsd(value)}</span>
+        <span className={`block text-xs font-bold ${pnl >= 0 ? 'text-green' : 'text-red'}`}>{pnl >= 0 ? '+' : ''}{fmtUsd(pnl)} ({pnlPct.toFixed(1)}%)</span>
+      </span>
+      <ChevronRight size={16} className="shrink-0 text-muted" />
+    </button>
   );
 }
 
-function PositionsTab({ positions, onChanged, onToast }: { positions: Position[]; onChanged: () => void; onToast: (m: string) => void }) {
+function PositionsTab({ positions, onChanged, onToast, liveQuotes, liveAgeSec, liveStale, onOpenPosition }: {
+  positions: Position[]; onChanged: () => void; onToast: (m: string) => void;
+  liveQuotes: LiveQuoteMap; liveAgeSec: number | null; liveStale: boolean; onOpenPosition: (p: Position) => void;
+}) {
   const [busy, setBusy] = useState<number | null>(null);
   async function act(id: number, kind: 'sell50' | 'close') {
     setBusy(id);
@@ -1063,6 +1204,10 @@ function PositionsTab({ positions, onChanged, onToast }: { positions: Position[]
           <RefreshCw size={14} /> Check SL/TP now
         </button>
       </div>
+      <p className={`mt-2 flex items-center gap-1.5 text-xs font-bold ${liveStale ? 'text-yellow' : 'text-green'}`}>
+        <span className={`h-2 w-2 rounded-full ${liveStale ? 'bg-yellow' : 'animate-pulseDot bg-green'}`} />
+        {liveAgeSec === null ? 'Connecting to live prices…' : liveStale ? `Live prices stale · last update ${liveAgeSec}s ago` : `Live prices · updated ${liveAgeSec}s ago — tap a position for its chart and SL / TP`}
+      </p>
       {positions.length === 0 ? (
         <div className="mt-6 bg-panel p-6 text-center ring-1 ring-line">
           <Briefcase size={28} className="mx-auto text-blue" />
@@ -1073,7 +1218,7 @@ function PositionsTab({ positions, onChanged, onToast }: { positions: Position[]
         <div className="mt-4 space-y-3">
           {positions.map((p) => (
             <div key={p.id}>
-              <PositionRow p={p} />
+              <PositionRow p={p} quotes={liveQuotes} onOpen={onOpenPosition} />
               <div className="mt-2 flex gap-2">
                 <button disabled={busy === p.id} onClick={() => act(p.id, 'sell50')}
                   className="flex-1 bg-panel py-3 text-sm font-black text-main ring-1 ring-line transition active:scale-[0.98] disabled:opacity-50">
@@ -1237,7 +1382,7 @@ function SettingsTab({ form, setForm, saving, onSave, killOn, onToggleKill, rese
           {resetArmed && <button onClick={onCancelReset} className=" bg-panel px-4 text-sm font-bold text-main ring-1 ring-line">Cancel</button>}
         </div>
       </section>
-      <p className="pb-2 text-center text-xs text-muted">Snipe Spirit · Matrix terminal · Cloudflare · Paper / Live — not financial advice</p>
+      <p className="pb-2 text-center text-xs text-muted">Snipe Spirit · Cloudflare · Paper / Live — not financial advice</p>
     </div>
   );
 }
