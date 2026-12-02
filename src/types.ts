@@ -93,6 +93,22 @@ export interface Position {
   source?: string;
   /** Binance Alpha symbol (e.g. ALPHA_118) for Alpha positions. */
   alphaSymbol?: string;
+  /** USD size of the position at open (TRADE_AMOUNT_USD). Used for P&L. */
+  amountUsd?: number;
+  /** Realised P&L so far in USD (TP1 partial sells accumulate here). */
+  realizedPnlUsd?: number;
+  /** When the last partial sell happened (ms epoch, UTC day = daily loss). */
+  realizedAt?: number;
+  /** Exit price (USD) when the position closed. */
+  exitPriceUsd?: number;
+  /** Total realised P&L in USD when the position closed. */
+  pnlUsd?: number;
+  /** When the position closed (ms epoch). */
+  closedAt?: number;
+  /** Binance Spot: executed base quantity held (live Alpha positions). */
+  baseQty?: number;
+  /** Binance Spot symbol, e.g. SHAREUSDT (live Alpha positions). */
+  spotSymbol?: string;
   notes?: string;
 }
 
