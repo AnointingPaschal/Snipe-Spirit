@@ -13,6 +13,7 @@ import {
 } from './lib/types';
 import TokenSheet from './components/TokenSheet';
 import PositionDetail from './components/PositionDetail';
+import TabErrorBoundary from './components/ErrorBoundary';
 import { EquityCurve, Sparkline } from './components/charts';
 
 type Tab = 'home' | 'sniper' | 'scanner' | 'positions' | 'activity' | 'settings';
@@ -106,11 +107,17 @@ export default function App() {
   // directly (its own device/IP) every 10s for every open position, so
   // prices and P&L move between ticks. A failed fetch keeps the last known
   // prices and is shown as stale — never silently frozen, never invented.
+  // The fetch has a 6s timeout (see livePrices.ts): a hung request used to
+  // block the loop, so the "LIVE · updated Xs ago" age counted up while no
+  // new price ever landed. A 429 backs off 30s instead of hammering.
   const [liveQuotes, setLiveQuotes] = useState<LiveQuoteMap>({});
   const [liveFetchedAt, setLiveFetchedAt] = useState<Date | null>(null);
   const [liveFailed, setLiveFailed] = useState(false);
+  const [liveError, setLiveError] = useState('');
+  const [liveRefreshNonce, setLiveRefreshNonce] = useState(0);
   const [nowTick, setNowTick] = useState(Date.now());
   const liveFetchingRef = useRef(false);
+  const liveBackoffUntilRef = useRef(0);
   useEffect(() => {
     const t = setInterval(() => setNowTick(Date.now()), 1000);
     return () => clearInterval(t);
@@ -125,6 +132,7 @@ export default function App() {
     let cancelled = false;
     const run = async () => {
       if (liveFetchingRef.current) return;
+      if (Date.now() < liveBackoffUntilRef.current) return;
       liveFetchingRef.current = true;
       try {
         const quotes = await fetchLiveQuotes(liveMintsKey.split(','));
@@ -132,8 +140,14 @@ export default function App() {
         setLiveQuotes((prev) => ({ ...prev, ...quotes }));
         setLiveFetchedAt(new Date());
         setLiveFailed(false);
-      } catch {
-        if (!cancelled) setLiveFailed(true);
+        setLiveError('');
+      } catch (e: any) {
+        if (cancelled) return;
+        setLiveFailed(true);
+        const msg = String(e?.message || 'DexScreener unreachable');
+        setLiveError(msg);
+        // Rate-limited: back off 30s instead of hammering every 10s.
+        if (/429/.test(msg)) liveBackoffUntilRef.current = Date.now() + 30000;
       } finally {
         liveFetchingRef.current = false;
       }
@@ -142,7 +156,7 @@ export default function App() {
     const t = setInterval(run, 10000);
     return () => { cancelled = true; clearInterval(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [liveMintsKey]);
+  }, [liveMintsKey, liveRefreshNonce]);
   // Seconds since the last successful live-price fetch (null = never yet).
   const liveAgeSec = liveFetchedAt ? Math.max(0, Math.floor((nowTick - liveFetchedAt.getTime()) / 1000)) : null;
   const liveStale = liveAgeSec === null || liveAgeSec >= 30 || liveFailed;
@@ -164,17 +178,27 @@ export default function App() {
   const [modeMissing, setModeMissing] = useState<string[]>([]);
   const isLive = state?.mode === 'live' || state?.settings?.mode === 'live';
 
-  // Header status pill — per-source and honest. One feed being down must
-  // not paint the whole API red: amber names the down source, red is only
-  // for the Worker/API itself being unreachable (stateError).
+  // Header status pill — per-source and honest. The Worker-side feed checks
+  // and the browser-side live price engine are SEPARATE sources: when the
+  // live engine is fetching prices fine from the user's device, the headline
+  // must not claim everything is down just because the Worker's egress IP is
+  // rate-limited by DexScreener. One feed being down must not paint the
+  // whole API red: amber names the down source, red is only for the
+  // Worker/API itself being unreachable (stateError).
   const healthDown = Object.entries(health).filter(([, v]) => v === 'down').map(([k]) => k);
   const healthStatus = stateError
     ? { label: 'API DOWN', tone: 'bg-red/20 text-red', dot: 'bg-red animate-pulseDot' }
-    : healthDown.length === 0
-      ? { label: 'API OK', tone: 'bg-panel text-main', dot: 'bg-blue animate-pulseDot' }
-      : healthDown.length === 1
-        ? { label: `${HEALTH_LABELS[healthDown[0]] || healthDown[0]} down`, tone: 'bg-yellow/20 text-yellow', dot: 'bg-yellow' }
-        : { label: `${healthDown.length} feeds down`, tone: 'bg-yellow/20 text-yellow', dot: 'bg-yellow' };
+    : !liveStale
+      ? { label: 'LIVE · prices direct', tone: 'bg-green/20 text-green', dot: 'bg-green animate-pulseDot' }
+      : healthDown.length === 0
+        ? { label: 'API OK', tone: 'bg-panel text-main', dot: 'bg-blue animate-pulseDot' }
+        : healthDown.length === 1
+          ? { label: `${HEALTH_LABELS[healthDown[0]] || healthDown[0]} down`, tone: 'bg-yellow/20 text-yellow', dot: 'bg-yellow' }
+          : { label: `${healthDown.length} feeds down`, tone: 'bg-yellow/20 text-yellow', dot: 'bg-yellow' };
+  const healthTitle = [
+    `Live engine (your device): ${liveStale ? `stale${liveError ? ` — ${liveError}` : ''}` : 'OK — prices direct from DexScreener'}`,
+    ...Object.entries(health).map(([k, v]) => `${HEALTH_LABELS[k] || k} (Worker): ${v}`),
+  ].join(' · ') || 'Worker status unknown';
 
   // Scanner
   const [scanSource, setScanSource] = useState<'solana' | 'alpha'>('solana');
@@ -248,6 +272,25 @@ export default function App() {
   const loadAnalytics = useCallback(async () => {
     try { const a = await api.analytics(); setAnalytics(a); } catch { /* analytics is best-effort */ }
   }, []);
+
+  // -- Activity feed -------------------------------------------------------
+  // The Activity tab loads its own feed from /api/activity (trades + the
+  // sniper's buy/failure events). If that fetch fails, the tab falls back
+  // to the trades already in /api/state and says so — it never blanks.
+  const [activityTrades, setActivityTrades] = useState<Trade[] | null>(null);
+  const [activitySniper, setActivitySniper] = useState<SniperLogEntry[]>([]);
+  const [activityError, setActivityError] = useState('');
+  const loadActivity = useCallback(async () => {
+    try {
+      const d = await api.activity();
+      setActivityTrades(d?.trades || []);
+      setActivitySniper(d?.sniper || []);
+      setActivityError('');
+    } catch (e: any) {
+      setActivityError(e?.message || 'Activity feed unavailable.');
+    }
+  }, []);
+  useEffect(() => { if (tab === 'activity') loadActivity(); }, [tab, loadActivity]);
 
   const loadWatchlist = useCallback(async () => {
     setWatchLoading(true);
@@ -478,7 +521,11 @@ export default function App() {
           <div className="top-bar">
             <div className="balances">
               <div>Paper balance: <span className="bal-val">{state ? fmtUsd(state.balance) : '—'}</span></div>
-              <div>Equity: <span className="bal-val">{state ? fmtUsd(state.equity) : '—'}</span></div>
+              {/* ONE equity everywhere: the same live-price equity the wallet
+                  hero shows (cash + live value of open positions). The
+                  Worker's own equity (last cron-tick prices) is only the
+                  fallback when the live engine has no quotes yet. */}
+              <div>Equity: <span className="bal-val">{state ? fmtUsd(liveEquity ?? state.equity) : '—'}</span></div>
               <div>Open: <span className="bal-val">{state ? `${state.positions.length} / ${state.settings.max_positions}` : '—'}</span></div>
             </div>
             <div className="controls">
@@ -486,7 +533,7 @@ export default function App() {
                 {isLive ? '● LIVE' : '● PAPER'}
               </button>
               <span
-                title={Object.entries(health).map(([k, v]) => `${HEALTH_LABELS[k] || k}: ${v}`).join(' · ') || 'Worker status unknown'}
+                title={healthTitle}
                 className={`flex items-center gap-1.5 border border-line px-2.5 py-1.5 text-[11px] font-bold ${healthStatus.tone}`}
               >
                 <span className={`h-2 w-2 ${healthStatus.dot}`} />
@@ -497,11 +544,11 @@ export default function App() {
         </div>
         {lastUpdated && (
           <p className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
-            <Clock size={12} /> Last updated {lastUpdated.toLocaleTimeString()} · auto-refreshes every 30s
-            <button onClick={() => { loadState(); loadAnalytics(); }} className="ml-1 font-bold text-blue underline">Refresh now</button>
+            <Clock size={12} /> Last updated {lastUpdated.toLocaleTimeString()} · account refreshes every 30s · live prices every 10s
+            <button onClick={() => { loadState(); loadAnalytics(); setLiveRefreshNonce((n) => n + 1); }} className="ml-1 font-bold text-blue underline">Refresh now</button>
             <span className={`ml-1 flex items-center gap-1 font-bold ${liveStale ? 'text-yellow' : 'text-green'}`}>
               <span className={`h-2 w-2 rounded-full ${liveStale ? 'bg-yellow' : 'animate-pulseDot bg-green'}`} />
-              {liveAgeSec === null ? 'Connecting to live prices…' : liveStale ? `Live prices stale · last update ${liveAgeSec}s ago` : `LIVE · prices updated ${liveAgeSec}s ago`}
+              {liveAgeSec === null ? 'Connecting to live prices…' : liveStale ? `Live prices stale${liveError ? ` — ${liveError}` : ''} · last update ${liveAgeSec}s ago` : `LIVE · prices updated ${liveAgeSec}s ago`}
             </span>
           </p>
         )}
@@ -522,70 +569,80 @@ export default function App() {
           </div>
         )}
 
-        {!loading && tab === 'home' && state && (
-          <HomeTab state={state} analytics={analytics} equitySeries={equitySeries} killOn={killOn} onToggleKill={toggleKill} onGo={setTab} isLive={isLive} onOpenMode={() => { setModeMissing([]); setModeSheetOpen(true); }}
-            liveQuotes={liveQuotes} liveAgeSec={liveAgeSec} liveStale={liveStale} liveEquity={liveEquity} onOpenPosition={setDetailPosition} />
-        )}
-        {!loading && tab === 'sniper' && state && (
-          <SniperTab
-            feed={sniperFeed} log={sniperLog} settings={sniperSettings} setSettings={setSniperSettings}
-            status={sniperStatus} loading={sniperLoading} busy={sniperBusy} saving={sniperSaving}
-            onRefresh={loadSniper} onSave={saveSniper} onTest={(fb) => runSniperTest(fb)} onBuy={buySniperToken}
-            isLive={isLive} killOn={killOn} sniperOn={sniperOn} wsLive={wsLive}
-            logFilter={logFilter} onLogFilter={changeLogFilter}
-            maxPositions={state?.settings?.max_positions}
-          />
-        )}
-        {!loading && tab === 'scanner' && (
-          <ScannerTab
-            source={scanSource} setSource={setScanSource} sort={sort} setSort={setSort}
-            tokens={tokens} loading={scanLoading} note={scanNote} query={query} setQuery={setQuery}
-            onSearch={() => loadScanner('solana', query, sort)}
-            onRefresh={() => { loadScanner(scanSource, scanSource === 'solana' ? query : '', sort); loadWatchlist(); }}
-            onSelect={setSelected} killOn={killOn} isLive={isLive}
-            watchlist={watchlist} watchLoading={watchLoading} onWatchChanged={loadWatchlist} onToast={setToast}
-          />
-        )}
-        {!loading && tab === 'positions' && state && (
-          <PositionsTab positions={state.positions} onChanged={() => { loadState(); loadAnalytics(); }} onToast={setToast}
-            liveQuotes={liveQuotes} liveAgeSec={liveAgeSec} liveStale={liveStale} onOpenPosition={setDetailPosition} />
-        )}
-        {!loading && tab === 'activity' && state && <ActivityTab trades={state.trades} analytics={analytics} />}
-        {!loading && tab === 'settings' && state && (
-          <SettingsTab form={form} setForm={setForm} saving={saving} onSave={saveSettings}
-            killOn={killOn} onToggleKill={toggleKill} resetArmed={resetArmed} onReset={doReset}
-            onCancelReset={() => setResetArmed(false)}
-            isLive={isLive} state={state} onOpenMode={() => { setModeMissing([]); setModeSheetOpen(true); }} onGoSniper={() => setTab('sniper')} />
-        )}
+        {/* A render error in one tab must show this tab's error card, never
+            a blank white screen for the whole app. key={tab} remounts the
+            boundary (and resets any error) when the user switches tabs. */}
+        <TabErrorBoundary key={tab} tab={tab}>
+          {!loading && tab === 'home' && state && (
+            <HomeTab state={state} analytics={analytics} equitySeries={equitySeries} killOn={killOn} onToggleKill={toggleKill} onGo={setTab} isLive={isLive} onOpenMode={() => { setModeMissing([]); setModeSheetOpen(true); }}
+              liveQuotes={liveQuotes} liveAgeSec={liveAgeSec} liveStale={liveStale} liveEquity={liveEquity} onOpenPosition={setDetailPosition} />
+          )}
+          {!loading && tab === 'sniper' && state && (
+            <SniperTab
+              feed={sniperFeed} log={sniperLog} settings={sniperSettings} setSettings={setSniperSettings}
+              status={sniperStatus} loading={sniperLoading} busy={sniperBusy} saving={sniperSaving}
+              onRefresh={loadSniper} onSave={saveSniper} onTest={(fb) => runSniperTest(fb)} onBuy={buySniperToken}
+              isLive={isLive} killOn={killOn} sniperOn={sniperOn} wsLive={wsLive}
+              logFilter={logFilter} onLogFilter={changeLogFilter}
+              maxPositions={state?.settings?.max_positions}
+            />
+          )}
+          {!loading && tab === 'scanner' && (
+            <ScannerTab
+              source={scanSource} setSource={setScanSource} sort={sort} setSort={setSort}
+              tokens={tokens} loading={scanLoading} note={scanNote} query={query} setQuery={setQuery}
+              onSearch={() => loadScanner('solana', query, sort)}
+              onRefresh={() => { loadScanner(scanSource, scanSource === 'solana' ? query : '', sort); loadWatchlist(); }}
+              onSelect={setSelected} killOn={killOn} isLive={isLive}
+              watchlist={watchlist} watchLoading={watchLoading} onWatchChanged={loadWatchlist} onToast={setToast}
+            />
+          )}
+          {!loading && tab === 'positions' && state && (
+            <PositionsTab positions={state.positions} onChanged={() => { loadState(); loadAnalytics(); }} onToast={setToast}
+              liveQuotes={liveQuotes} liveAgeSec={liveAgeSec} liveStale={liveStale} onOpenPosition={setDetailPosition} />
+          )}
+          {!loading && tab === 'activity' && state && (
+            <ActivityTab trades={activityTrades ?? state.trades} analytics={analytics}
+              sniperEvents={activitySniper} activityError={activityError} onRetryActivity={loadActivity} />
+          )}
+          {!loading && tab === 'settings' && state && (
+            <SettingsTab form={form} setForm={setForm} saving={saving} onSave={saveSettings}
+              killOn={killOn} onToggleKill={toggleKill} resetArmed={resetArmed} onReset={doReset}
+              onCancelReset={() => setResetArmed(false)}
+              isLive={isLive} state={state} onOpenMode={() => { setModeMissing([]); setModeSheetOpen(true); }} onGoSniper={() => setTab('sniper')} />
+          )}
+        </TabErrorBoundary>
       </div>
 
 
-      {selected && state && (
-        <TokenSheet token={selected} settings={state.settings} isLive={isLive} onClose={() => setSelected(null)} onBought={(m) => { setToast(m); loadState(); loadAnalytics(); }} />
-      )}
+      <TabErrorBoundary key="sheets" tab="detail sheets">
+        {selected && state && (
+          <TokenSheet token={selected} settings={state.settings} isLive={isLive} onClose={() => setSelected(null)} onBought={(m) => { setToast(m); loadState(); loadAnalytics(); }} />
+        )}
 
-      {detailPosition && state && (
-        <PositionDetail
-          position={detailPosition}
-          quote={liveQuotes[detailPosition.mint.toLowerCase()] || null}
-          liveAgeSec={liveAgeSec}
-          isLive={isLive}
-          onClose={() => setDetailPosition(null)}
-          onChanged={() => { loadState(); loadAnalytics(); }}
-          onToast={setToast}
-        />
-      )}
+        {detailPosition && state && (
+          <PositionDetail
+            position={detailPosition}
+            quote={liveQuotes[detailPosition.mint.toLowerCase()] || null}
+            liveAgeSec={liveAgeSec}
+            isLive={isLive}
+            onClose={() => setDetailPosition(null)}
+            onChanged={() => { loadState(); loadAnalytics(); }}
+            onToast={setToast}
+          />
+        )}
 
-      {modeSheetOpen && state && (
-        <ModeSheet
-          state={state} isLive={isLive} busy={modeBusy}
-          confirm={modeConfirm} setConfirm={setModeConfirm}
-          risk={modeRisk} setRisk={setModeRisk}
-          missing={modeMissing}
-          onClose={() => setModeSheetOpen(false)}
-          onSwitch={switchMode}
-        />
-      )}
+        {modeSheetOpen && state && (
+          <ModeSheet
+            state={state} isLive={isLive} busy={modeBusy}
+            confirm={modeConfirm} setConfirm={setModeConfirm}
+            risk={modeRisk} setRisk={setModeRisk}
+            missing={modeMissing}
+            onClose={() => setModeSheetOpen(false)}
+            onSwitch={switchMode}
+          />
+        )}
+      </TabErrorBoundary>
 
       {toast && (
         <div className="fixed left-1/2 top-4 z-[60] w-[calc(100%-2rem)] max-w-[560px] -translate-x-1/2">
@@ -636,12 +693,15 @@ function HomeTab({ state, analytics, equitySeries, killOn, onToggleKill, onGo, i
   const pf = analytics?.profitFactor ?? 0;
   // Live wallet totals — equity and P&L recomputed from the 10-second
   // DexScreener quotes, so the hero moves between Worker ticks too.
+  // Unrealised P&L is measured against entry price × REMAINING qty: after
+  // a partial TP1 sell the original amount is too big a cost basis (CURL
+  // sold half at TP1, so $1 in would read +26% instead of +152% vs entry).
   const equity = liveEquity ?? state.equity;
   const totalPnl = equity - 10000;
   const totalPnlPct = (totalPnl / 10000) * 100;
   const unrealised = state.positions.reduce((sum, p) => {
     const { price } = livePriceFor(p.mint, liveQuotes, p.last_price, p.entry_price);
-    return sum + (price * p.qty - p.amount_usd);
+    return sum + (price * p.qty - p.entry_price * p.qty);
   }, 0);
   return (
     <div className="animate-fadeUp mt-5 main-grid">
@@ -687,7 +747,7 @@ function HomeTab({ state, analytics, equitySeries, killOn, onToggleKill, onGo, i
             Unrealised {unrealised >= 0 ? '+' : ''}{fmtUsd(unrealised)}
           </span>
         </div>
-        <p className="mt-1 text-[11px] text-muted">Balance updates live — prices refresh every 10 seconds from DexScreener, direct from your device.</p>
+        <p className="mt-1 text-[11px] text-muted">Balance updates live — prices refresh every 10 seconds from DexScreener, direct from your device. If DexScreener is slow or rate-limits, the last price is shown and marked stale.</p>
         <div className="mt-4">
           <EquityCurve data={equitySeries} height={110} />
           <p className="mt-1 text-center text-[11px] text-muted">Equity curve · from closed-trade P&amp;L</p>
@@ -1149,9 +1209,12 @@ function PositionRow({ p, quotes, onOpen }: { p: Position; quotes?: LiveQuoteMap
   const [logoBroken, setLogoBroken] = useState(false);
   const quote = quotes?.[p.mint.toLowerCase()];
   const { price, live } = livePriceFor(p.mint, quotes || {}, p.last_price, p.entry_price);
+  // P&L against entry price × REMAINING qty — the original amount_usd is
+  // too big a cost basis after a partial TP1 sell halves the qty.
+  const cost = p.entry_price * p.qty;
   const value = price * p.qty;
-  const pnl = value - p.amount_usd;
-  const pnlPct = p.amount_usd ? (pnl / p.amount_usd) * 100 : 0;
+  const pnl = value - cost;
+  const pnlPct = cost ? (pnl / cost) * 100 : 0;
   const change24h = quote?.change24h ?? null;
   return (
     <button onClick={() => onOpen?.(p)} className="panel flex w-full flex-row items-center gap-3 p-3.5 text-left transition active:scale-[0.99]">
@@ -1238,11 +1301,17 @@ function PositionsTab({ positions, onChanged, onToast, liveQuotes, liveAgeSec, l
 }
 
 /* ------------------------------------------------------------- Activity */
-function ActivityTab({ trades, analytics }: { trades: Trade[]; analytics: Analytics | null }) {
+function ActivityTab({ trades, analytics, sniperEvents, activityError, onRetryActivity }: {
+  trades: Trade[]; analytics: Analytics | null;
+  sniperEvents?: SniperLogEntry[]; activityError?: string; onRetryActivity?: () => void;
+}) {
+  // Defensive: a missing/undefined trade list must render an empty state,
+  // never throw and blank the app.
+  const rows = trades || [];
   const [filter, setFilter] = useState<'all' | 'buys' | 'sells' | 'auto' | 'manual'>('all');
   const [symbolFilter, setSymbolFilter] = useState<string>('all');
-  const symbols = useMemo(() => [...new Set(trades.map((t) => t.symbol))].sort(), [trades]);
-  const filtered = trades.filter((t) => {
+  const symbols = useMemo(() => [...new Set(rows.map((t) => t.symbol))].sort(), [rows]);
+  const filtered = rows.filter((t) => {
     if (symbolFilter !== 'all' && t.symbol !== symbolFilter) return false;
     if (filter === 'buys') return t.side.startsWith('BUY');
     if (filter === 'sells') return t.side.startsWith('SELL');
@@ -1250,9 +1319,16 @@ function ActivityTab({ trades, analytics }: { trades: Trade[]; analytics: Analyt
     if (filter === 'manual') return !t.side.includes('AUTO') && !t.side.includes('SNIPER') && (t.side.includes('PAPER') || t.side.includes('LIVE'));
     return true;
   });
+  const sniperBuys = (sniperEvents || []).filter((e) => e.event === 'BOUGHT');
   return (
     <div className="animate-fadeUp mt-5">
       <h2 className="text-xl font-black">Activity</h2>
+      {activityError && (
+        <p className="mt-3 bg-yellow/15 p-3 text-xs font-semibold leading-relaxed text-main ring-1 ring-yellow/40">
+          Activity feed could not be loaded ({activityError}) — showing trades from the last account refresh.
+          {onRetryActivity && <button onClick={onRetryActivity} className="ml-2 font-bold text-blue underline">Retry</button>}
+        </p>
+      )}
       {analytics && analytics.totalTrades > 0 && (
         <p className="mt-1 text-xs text-muted">
           {analytics.totalTrades} closed · {analytics.winRate}% win rate · profit factor {analytics.profitFactor === Infinity ? '∞' : analytics.profitFactor.toFixed(2)} · total P&amp;L {fmtUsd(analytics.totalPnl)}
@@ -1273,7 +1349,7 @@ function ActivityTab({ trades, analytics }: { trades: Trade[]; analytics: Analyt
           {symbols.map((s) => <option key={s} value={s}>{s} only</option>)}
         </select>
       )}
-      {trades.length === 0 ? (
+      {rows.length === 0 ? (
         <div className="mt-6 bg-panel p-6 text-center ring-1 ring-line">
           <ActivityIcon size={28} className="mx-auto text-blue" />
           <p className="mt-3 font-black">No trades yet</p>
@@ -1305,11 +1381,28 @@ function ActivityTab({ trades, analytics }: { trades: Trade[]; analytics: Analyt
           ))}
         </div>
       )}
+      {sniperBuys.length > 0 && (
+        <section className="mt-6">
+          <p className="mb-2 text-sm font-black">Sniper buys — from the sniper log</p>
+          <p className="mb-2 text-[11px] text-muted">Same buys as above, with the detection path and position number the trade row does not carry.</p>
+          <div className="space-y-2">
+            {sniperBuys.map((e) => (
+              <div key={e.id} className="panel p-3.5">
+                <div className="flex items-center gap-2">
+                  <span className="bg-green/20 px-2 py-0.5 text-[10px] font-black text-green">BOUGHT</span>
+                  <b className="text-sm">{e.symbol}</b>
+                  <span className="no-upper shrink-0 font-mono text-[11px] text-muted" title={e.mint}>{truncateMint(e.mint)}</span>
+                  <span className="ml-auto text-[11px] text-muted">{timeAgo(e.created_at)} · via {e.source}</span>
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-main">{e.detail}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }
-
-/* ------------------------------------------------------------- Settings */
 function SettingsTab({ form, setForm, saving, onSave, killOn, onToggleKill, resetArmed, onReset, onCancelReset, isLive, state, onOpenMode, onGoSniper }: {
   form: Settings; setForm: (s: Settings) => void; saving: boolean; onSave: () => void;
   killOn: boolean; onToggleKill: () => void; resetArmed: boolean; onReset: () => void; onCancelReset: () => void;
