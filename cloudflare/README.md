@@ -1,21 +1,41 @@
-# Snipe Spirit on Cloudflare — v6 "Light"
+# Snipe Spirit on Cloudflare — v7 "Wallet"
 
-Snipe Spirit v6, hosted on Cloudflare: a **paper / live mode switch** for the
-same engine that runs locally in `../src`, now with a **light, clean,
-professional UI** and a **pump.fun instant sniper that really buys**.
+Snipe Spirit v7, hosted on Cloudflare: a **paper / live mode switch** for the
+same engine that runs locally in `../src`, now a **Stelix-style wallet**
+with a **pump.fun instant sniper that really buys** and **live prices that
+move every 10 seconds**.
 
 - **Frontend:** Vite + React + TS + Tailwind on Cloudflare Pages
   (`snipe-spirit`). Light theme: white `#FFFFFF` page, white cards with
   soft grey `#E5E7EB` borders, dark slate `#0F172A` text, one calm blue
   `#2563EB` accent (green `#16A34A` gains/buy, red `#DC2626` losses/sell),
-  Inter/system sans, sentence case, 8px rounded corners, top tab
-  navigation. **No dark backgrounds, no neon, no gradients, no glass.**
-  Every number comes from the Worker APIs — no demo/placeholder data.
+  Inter/system sans, sentence case, 8px rounded corners. **No dark
+  backgrounds, no neon, no gradients, no glass.** Every number comes from
+  the Worker APIs or a live DexScreener quote — no demo/placeholder data.
   The Worker URL is baked into the bundle at build time via
   `VITE_API_URL`; the build **fails loudly** without it (see Deploy) —
   a build without it ships an app that shows "WORKER API URL IS NOT
   CONFIGURED" with blank Home/Sniper/Settings tabs (this happened on
   the 2026-12-02 fix deploy and was the reason for the guard).
+- **Wallet (v7):** Home is a wallet — balance hero (live equity, all-time
+  P&L, cash, unrealised P&L) and an Assets list where each open position
+  is a wallet asset row (logo or initial fallback, symbol + name, live
+  price + 24h change, holding value + live P&L). Tapping a row opens a
+  token detail sheet: big live price, real 48-candle chart (Worker
+  OHLCV/klines), market cap / liquidity / 24h volume / pair age, safety
+  checks, entry + SL/TP progress, Sell 50% / Close. Phones get a fixed
+  bottom tab bar; desktop keeps the top tabs.
+- **Live prices (v7):** the browser fetches DexScreener's batch tokens
+  endpoint directly every 10 seconds for every open position
+  (`app/src/lib/livePrices.ts`) and recomputes prices, P&L and equity
+  in the UI — the Worker's 1-minute cron tick still owns SL/TP exits
+  and the auto-trader. A "LIVE · updated Xs ago" indicator counts up
+  honestly; a failed fetch keeps the last known price and shows stale.
+  This exists because the Worker often cannot price positions at all
+  (DexScreener rate-limits the Worker's egress IP — the "3 feeds down"
+  state — so `last_price` comes back null and every position sat at
+  +0.0%). Proof 2026-12-02: CURL $0.000004091 → $0.000004529 in 65s
+  (+10.7%) across two consecutive DexScreener reads.
 - **Backend:** Cloudflare Worker (`snipe-spirit-api`) + D1
   (`snipe-spirit-db`), cron every 1 minute running the SL/TP engine +
   auto-buy, plus a **SniperRoom Durable Object** for pump.fun.
