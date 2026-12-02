@@ -47,6 +47,7 @@ export const api = {
   },
   reset: () => req('/api/reset', { method: 'POST' }),
   analytics: () => req('/api/analytics'),
+  activity: () => req('/api/activity'),
   watchlist: () => req('/api/watchlist'),
   watchAdd: (body: Record<string, unknown>) => req('/api/watchlist', { method: 'POST', body: JSON.stringify(body) }),
   watchRemove: (mint: string) => req(`/api/watchlist?mint=${encodeURIComponent(mint)}`, { method: 'DELETE' }),
@@ -74,6 +75,37 @@ export async function dexSearchDirect(q: string) {
   if (!r.ok) throw new Error('DexScreener unreachable');
   const d = await r.json();
   return (d?.pairs || []).filter((p: any) => p?.chainId === 'solana');
+}
+
+// Browser-direct GeckoTerminal OHLCV (1-minute candles) — the chart fallback
+// when the Worker's /api/ohlcv is rate-limited: GeckoTerminal 429s the
+// Worker's egress IP, but the same endpoint usually answers from the user's
+// own device/IP. Same shape as the Worker returns (array of closes).
+export async function geckoOhlcvDirect(pairAddress: string): Promise<number[]> {
+  const r = await fetch(
+    `https://api.geckoterminal.com/api/v2/networks/solana/pools/${pairAddress}/ohlcv/minute?aggregate=1&limit=48`,
+    { headers: { Accept: 'application/json' } },
+  );
+  if (!r.ok) throw new Error(`GeckoTerminal ${r.status}${r.status === 429 ? ' — rate-limited' : ''}`);
+  const d = await r.json();
+  const closes = ((d?.data?.attributes?.ohlcv_list || []) as any[])
+    .map((c: any) => Number(c[4]))
+    .filter((n: number) => Number.isFinite(n) && n > 0);
+  if (closes.length < 2) throw new Error('No candles for this pair yet');
+  return closes;
+}
+
+// Browser-direct DexScreener lookup: the top pair address for a mint.
+// Pump.fun positions store no pairAddress — the chart resolves it here
+// instead of giving up with "no chart history".
+export async function dexPairAddressForMint(mint: string): Promise<string | null> {
+  const r = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(mint)}`);
+  if (!r.ok) throw new Error(`DexScreener ${r.status}`);
+  const d = await r.json();
+  const pairs = ((d?.pairs || []) as any[]).sort(
+    (a: any, b: any) => Number(b?.liquidity?.usd || 0) - Number(a?.liquidity?.usd || 0),
+  );
+  return pairs[0]?.pairAddress || null;
 }
 
 // -- formatting -------------------------------------------------------------
