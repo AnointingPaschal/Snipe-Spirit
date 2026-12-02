@@ -24,9 +24,26 @@ const TABS: { id: Tab; label: string; icon: typeof HomeIcon }[] = [
   { id: 'settings', label: 'Settings', icon: SettingsIcon },
 ];
 
+// /api/health check names -> human labels for the header status pill.
+const HEALTH_LABELS: Record<string, string> = {
+  dexscreener: 'DexScreener',
+  geckoterminal: 'Solana feed',
+  binance_alpha: 'Alpha feed',
+};
+
 function TokenLogo({ token, size = 44 }: { token: Token | WatchItem | SniperToken; size?: number }) {
   const [broken, setBroken] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const iconUrl = (token as Token).iconUrl || (token as WatchItem).icon_url || (token as SniperToken).image_uri || null;
+  useEffect(() => { setBroken(false); setLoaded(false); }, [iconUrl]);
+  useEffect(() => {
+    // Slow/hanging image hosts (IPFS gateways, random pump.fun CDNs) never
+    // fire onError — without a timeout the grey placeholder circle sits
+    // there forever. After 4s, fall back to the token's initial letter.
+    if (!iconUrl || broken || loaded) return;
+    const t = setTimeout(() => setBroken(true), 4000);
+    return () => clearTimeout(t);
+  }, [iconUrl, broken, loaded]);
   if (iconUrl && !broken) {
     return (
       <img
@@ -35,6 +52,7 @@ function TokenLogo({ token, size = 44 }: { token: Token | WatchItem | SniperToke
         style={{ width: size, height: size }}
         className="shrink-0 rounded-full bg-white/10 object-cover"
         onError={() => setBroken(true)}
+        onLoad={() => setLoaded(true)}
       />
     );
   }
@@ -58,6 +76,17 @@ function ageSeconds(iso: string): number {
   return Math.max(0, Math.floor((Date.now() - t) / 1000));
 }
 
+/** One row per mint, first (latest) wins — the feed endpoint already dedupes
+ *  server-side; this is defence in depth for the rendered list. */
+function dedupeByMint<T extends { mint: string }>(rows: T[]): T[] {
+  const seen = new Set<string>();
+  return rows.filter((r) => {
+    if (!r.mint || seen.has(r.mint)) return false;
+    seen.add(r.mint);
+    return true;
+  });
+}
+
 export default function App() {
   const [tab, setTab] = useState<Tab>('home');
   const [state, setState] = useState<State | null>(null);
@@ -74,6 +103,18 @@ export default function App() {
   const [modeRisk, setModeRisk] = useState(false);
   const [modeMissing, setModeMissing] = useState<string[]>([]);
   const isLive = state?.mode === 'live' || state?.settings?.mode === 'live';
+
+  // Header status pill — per-source and honest. One feed being down must
+  // not paint the whole API red: amber names the down source, red is only
+  // for the Worker/API itself being unreachable (stateError).
+  const healthDown = Object.entries(health).filter(([, v]) => v === 'down').map(([k]) => k);
+  const healthStatus = stateError
+    ? { label: 'API DOWN', tone: 'bg-rose/20 text-rose', dot: 'bg-rose animate-pulseDot' }
+    : healthDown.length === 0
+      ? { label: 'API OK', tone: 'bg-white/[0.06] text-white', dot: 'bg-cyan animate-pulseDot' }
+      : healthDown.length === 1
+        ? { label: `${HEALTH_LABELS[healthDown[0]] || healthDown[0]} down`, tone: 'bg-amber-400/20 text-amber-300', dot: 'bg-amber-400' }
+        : { label: `${healthDown.length} feeds down`, tone: 'bg-amber-400/20 text-amber-300', dot: 'bg-amber-400' };
 
   // Scanner
   const [scanSource, setScanSource] = useState<'solana' | 'alpha'>('solana');
@@ -127,7 +168,9 @@ export default function App() {
     setSniperLoading(true);
     try {
       const [f, l, s] = await Promise.allSettled([api.sniperFeed(), api.sniperLog(), api.sniperSettings()]);
-      if (f.status === 'fulfilled') setSniperFeed(f.value?.tokens || []);
+      // Defence in depth: one row per mint (latest wins) even if the API
+      // ever returns a repeated mint.
+      if (f.status === 'fulfilled') setSniperFeed(dedupeByMint(f.value?.tokens || []));
       if (l.status === 'fulfilled') setSniperLog(l.value?.log || []);
       if (s.status === 'fulfilled') {
         if (s.value?.settings) setSniperSettings({ ...DEFAULT_SNIPER_SETTINGS, ...s.value.settings });
@@ -139,7 +182,11 @@ export default function App() {
 
   useEffect(() => { loadState(); loadAnalytics(); }, [loadState, loadAnalytics]);
   useEffect(() => {
-    const t = setInterval(() => { loadState(); loadAnalytics(); }, 30000);
+    // Keep the header status pill honest over time — health was previously
+    // fetched only once on mount, so a feed that recovered (or failed)
+    // later never updated the pill.
+    const refreshHealth = () => { if (apiAvailable()) api.health().then((h) => setHealth(h?.checks || {})).catch(() => {}); };
+    const t = setInterval(() => { loadState(); loadAnalytics(); refreshHealth(); }, 30000);
     return () => clearInterval(t);
   }, [loadState, loadAnalytics]);
   useEffect(() => {
@@ -308,9 +355,12 @@ export default function App() {
               <span className="h-2 w-2 animate-pulseDot rounded-full bg-white" />
               {isLive ? '● LIVE' : '● PAPER'}
             </button>
-            <span className="hidden items-center gap-1.5 rounded-full bg-white/[0.06] px-2.5 py-1.5 text-[11px] font-bold ring-1 ring-line sm:flex">
-              <span className={`h-2 w-2 rounded-full ${Object.values(health).some((v) => v === 'down') ? 'bg-rose' : 'bg-cyan animate-pulseDot'}`} />
-              {Object.values(health).some((v) => v === 'down') ? 'API ISSUE' : 'API OK'}
+            <span
+              title={Object.entries(health).map(([k, v]) => `${HEALTH_LABELS[k] || k}: ${v}`).join(' · ') || 'Worker status unknown'}
+              className={`hidden items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-bold ring-1 ring-line sm:flex ${healthStatus.tone}`}
+            >
+              <span className={`h-2 w-2 rounded-full ${healthStatus.dot}`} />
+              {healthStatus.label}
             </span>
           </div>
         </header>
@@ -681,7 +731,7 @@ function SniperTab({ feed, log, settings, setSettings, status, loading, busy, sa
                   </div>
                   <p className="truncate text-xs text-muted">{t.name}</p>
                   <p className="text-[11px] font-semibold text-muted">
-                    Mcap {t.mcap ? fmtCompact(t.mcap) : '—'}{t.price_usd ? ` · ${fmtPrice(t.price_usd)}` : ''}
+                    Mcap {t.mcap ? fmtCompact(t.mcap) : '—'}{t.price_usd ? ` · ${fmtPrice(t.price_usd)}` : ' · price pending'}
                   </p>
                 </div>
                 <button
