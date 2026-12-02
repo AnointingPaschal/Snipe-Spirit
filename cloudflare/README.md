@@ -58,6 +58,23 @@ move every 10 seconds**.
   stale reason shown. (6) The header pill shows "LIVE · prices direct"
   when the browser live engine is fetching fine, even while Worker-side
   feeds are down — the live engine is listed as a source in the tooltip.
+- **v7.2 (2026-12-02):** navy `#142B4A` token, 12px cards, 200ms
+  transitions, modal entrance, floating bottom nav, unified live
+  freshness (one line), tweened numbers, balance clarity.
+- **v7.3 fixes (2026-12-02):** (1) Activity list disappearing on scroll —
+  root cause was the Worker's `num()` helper: `Number(null)` is `0`, so
+  `/api/activity`'s `limit` default of 100 became `LIMIT 1` and the feed
+  returned a single trade, which replaced the full list as soon as the
+  fetch landed. `num()` now returns the default for a missing value
+  (`null`/`undefined`/`''`) in both the Worker and the SniperRoom; the
+  same fix also restores the scanner's `minLiq`/`minFdv` defaults
+  (5000/10000, were silently 0) and the sniper log's limit default.
+  The Activity tab now also merges the `/api/activity` feed with the
+  trades already in `/api/state` (deduped by id, newest first), so a
+  short feed can never shrink the list again. (2) The second freshness
+  line next to the "Assets" heading is removed — the single main
+  "LIVE · updated Xs ago" line plus the status pill are the only
+  freshness claims on the page.
 - **Backend:** Cloudflare Worker (`snipe-spirit-api`) + D1
   (`snipe-spirit-db`), cron every 1 minute running the SL/TP engine +
   auto-buy, plus a **SniperRoom Durable Object** for pump.fun.
