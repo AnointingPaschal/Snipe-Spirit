@@ -1163,8 +1163,17 @@ export default {
         return json({ ok: true, tokens: results || [] });
       }
       if (path === '/api/sniper/log') {
+        // ?event=BOUGHT|DETECTED|SKIPPED|FILTERED|FAILED|QUEUED_LIVE filters
+        // to one event type (a BOUGHT row is otherwise buried within seconds:
+        // detections stream at ~2 rows/sec, so the latest-100 window only
+        // covers about a minute). ?limit= caps at 500.
+        const limit = Math.min(Math.max(num(url.searchParams.get('limit'), 100), 1), 500);
+        const event = (url.searchParams.get('event') || '').toUpperCase();
+        const ALLOWED_EVENTS = ['BOUGHT', 'DETECTED', 'SKIPPED', 'FILTERED', 'FAILED', 'QUEUED_LIVE'];
         const { results } = env.SNIPE_DB
-          ? await env.SNIPE_DB.prepare('SELECT * FROM sniper_log ORDER BY id DESC LIMIT 100').all()
+          ? event && ALLOWED_EVENTS.includes(event)
+            ? await env.SNIPE_DB.prepare('SELECT * FROM sniper_log WHERE event = ? ORDER BY id DESC LIMIT ?').bind(event, limit).all()
+            : await env.SNIPE_DB.prepare('SELECT * FROM sniper_log ORDER BY id DESC LIMIT ?').bind(limit).all()
           : { results: [] };
         return json({ ok: true, log: results || [] });
       }
