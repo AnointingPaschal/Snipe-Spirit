@@ -1,0 +1,28 @@
+# Snipe Spirit API — Cloudflare Worker (paper + live auto-trader)
+# Deploy with: cd ~/workspace/snipe-spirit/cloudflare/worker && python3 ../../custom-connectors/custom.cloudflare-wrangler/bin/run-wrangler.py deploy
+# Secrets are set via `wrangler secret put <NAME>` — never commit them here.
+# Live needs: SOLANA_PRIVATE_KEY (Jupiter swaps) and, for Alpha,
+# BINANCE_API_KEY + BINANCE_API_SECRET (spot-only, withdrawals OFF).
+# Paper mode needs NO secrets.
+# NOTE: database_id below is filled in by the deploy script after `wrangler d1 create`.
+
+name = "snipe-spirit-api"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+MODE = "paper"
+
+# D1 (SQLite) — the Worker's live store (binding SNIPE_DB).
+[[d1_databases]]
+binding = "SNIPE_DB"
+database_name = "snipe-spirit-db"
+database_id = "1e39b85a-4d90-49a8-a7e9-3406cafda2a0"
+
+# Cron: every 1 minute — runs the SL/TP engine + auto-buy (scheduled() in index.ts).
+[triggers]
+crons = ["* * * * *"]
+
+[observability]
+enabled = true
