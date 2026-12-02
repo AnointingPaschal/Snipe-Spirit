@@ -196,9 +196,50 @@
                 <button class="btn btn-green" id="botBtn" onclick="toggleBot()"><i class="fa-solid fa-play"></i> Start Scanner</button>
                 <button class="btn" onclick="toggleModal('modal-core')"><i class="fa-solid fa-gear"></i> Core Settings</button>
                 <button class="btn" onclick="toggleModal('modal-adv')"><i class="fa-solid fa-sliders"></i> Advanced Settings</button>
+                <span id="live-badge" style="display:inline-block; padding:6px 12px; border-radius:8px; font-size:12px; font-weight:800; background:#23282F; color:#fff; border:1px solid #23282F;">PAPER</span>
+                <button class="btn" id="killBtn" onclick="toggleKillSwitch()" title="Pauses buying (exits still run)"><i class="fa-solid fa-octagon-xmark"></i> Kill switch: OFF</button>
             </div>
         </div>
     </div>
+    <script>
+    // Live status (v3): PAPER/LIVE badge + kill switch. Polls /api/live-status.
+    async function refreshLiveStatus() {
+        try {
+            const r = await fetch('/api/live-status');
+            const s = await r.json();
+            const badge = document.getElementById('live-badge');
+            const killBtn = document.getElementById('killBtn');
+            if (!badge || !killBtn) return;
+            if (s.liveTrading) {
+                badge.textContent = '🔴 LIVE';
+                badge.style.background = '#E21D24'; badge.style.borderColor = '#E21D24'; badge.style.color = '#fff';
+            } else {
+                badge.textContent = '📄 PAPER';
+                badge.style.background = '#23282F'; badge.style.borderColor = '#23282F'; badge.style.color = '#fff';
+            }
+            killBtn.innerHTML = s.killSwitch
+                ? '<i class="fa-solid fa-octagon-xmark"></i> Kill switch: ON ⛔'
+                : '<i class="fa-solid fa-octagon-xmark"></i> Kill switch: OFF';
+            killBtn.style.background = s.killSwitch ? '#E21D24' : '';
+            killBtn.style.color = s.killSwitch ? '#fff' : '';
+            killBtn.dataset.enabled = s.killSwitch ? '1' : '0';
+            killBtn.title = s.killSwitch
+                ? 'Kill switch ON — buying paused. Tap to resume. (Daily loss $' + (s.dailyLossUsd ?? 0) + ' / $' + (s.dailyLossLimitUsd ?? 0) + ')'
+                : 'Kill switch OFF — tap to pause buying. (Daily loss $' + (s.dailyLossUsd ?? 0) + ' / $' + (s.dailyLossLimitUsd ?? 0) + ')';
+        } catch (e) { /* dashboard works without live-status */ }
+    }
+    async function toggleKillSwitch() {
+        const btn = document.getElementById('killBtn');
+        const enable = btn && btn.dataset.enabled !== '1';
+        if (enable && !confirm('Pause buying? Open positions still get SL/TP exits.')) return;
+        try {
+            await fetch('/api/killswitch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: enable }) });
+            refreshLiveStatus();
+        } catch (e) { alert('Kill switch failed: ' + e.message); }
+    }
+    refreshLiveStatus();
+    setInterval(refreshLiveStatus, 10000);
+    </script>
 
     <div class="stats-grid">
         <div class="stat-box"><div class="stat-label"><i class="fa-solid fa-chart-line"></i> Total Trades</div><div class="stat-val" id="ui-trades" style="color:var(--green);">0</div></div>
@@ -380,7 +421,7 @@
                 <button class="btn btn-yellow" style="padding: 6px 15px;" onclick="loadAlpha(true)"><i class="fa-solid fa-rotate"></i> Refresh</button>
             </div>
             <div class="panel-content">
-                <div style="font-size:11px; color:var(--text-muted);">Early-stage tokens listed on Binance Alpha (public list, no key). Paper only — live Alpha trading is not implemented yet.</div>
+                <div style="font-size:11px; color:var(--text-muted);">Early-stage tokens listed on Binance Alpha (public list, no key). Paper by default — live Alpha needs LIVE_TRADING + LIVE_ALPHA + Binance keys (spot-only, withdrawals OFF).</div>
                 <div id="alpha-container" style="display:flex; flex-direction:column; gap:8px;">
                     <div style="text-align:center; padding:30px; color:var(--text-muted);">Tap Refresh to load Alpha tokens.</div>
                 </div>
