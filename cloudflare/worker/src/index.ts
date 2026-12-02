@@ -384,6 +384,20 @@ function mapDexPair(p: any) {
     dexUrl: p?.url,
   };
 }
+/** Dedupe raw DexScreener pairs by pairAddress, keeping the highest-liquidity
+ *  row per pair (the search endpoint can return the same pair twice with
+ *  different volumes). Pairs with no address cannot be deduped and pass through. */
+function dedupePairs(pairs: any[]): any[] {
+  const best = new Map<string, any>();
+  const out: any[] = [];
+  for (const p of pairs) {
+    const key = p?.pairAddress || '';
+    if (!key) { out.push(p); continue; }
+    const prev = best.get(key);
+    if (!prev || num(p?.liquidity?.usd) > num(prev?.liquidity?.usd)) best.set(key, p);
+  }
+  return [...out, ...best.values()];
+}
 async function scanSolana(url: URL) {
   const q = (url.searchParams.get('q') || '').trim();
   const minLiq = num(url.searchParams.get('minLiq'), 5000);
@@ -392,7 +406,7 @@ async function scanSolana(url: URL) {
   if (q) {
     const d = await fetchJson(`https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(q)}`);
     const pairs = (d?.pairs || []).filter((p: any) => p?.chainId === 'solana');
-    return { ok: true, source: 'dexscreener-search', tokens: pairs.slice(0, 30).map(mapDexPair), note: null };
+    return { ok: true, source: 'dexscreener-search', tokens: dedupePairs(pairs).slice(0, 30).map(mapDexPair), note: null };
   }
   const [fresh, hot] = await Promise.allSettled([
     fetchJson('https://api.geckoterminal.com/api/v2/networks/solana/new_pools?page=1'),
@@ -447,21 +461,18 @@ async function scanSolana(url: URL) {
  *  Searches pump.fun pairs first, then a broad Solana search if that is thin.
  *  Returns mapped tokens (same shape as the GeckoTerminal path). */
 async function scanSolanaDexFallback(minLiq: number, minFdv: number, sort: string): Promise<{ tokens: any[] }> {
-  const seen = new Set<string>();
-  const out: any[] = [];
+  const all: any[] = [];
   for (const q of ['pump.fun', 'solana']) {
-    if (out.length >= 20) break;
+    if (all.length >= 40) break;
     try {
       const d = await fetchJson(`https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(q)}`);
-      for (const p of (d?.pairs || []).filter((x: any) => x?.chainId === 'solana')) {
-        if (!p?.pairAddress || seen.has(p.pairAddress)) continue;
-        seen.add(p.pairAddress);
-        out.push(mapDexPair(p));
-      }
+      for (const p of (d?.pairs || []).filter((x: any) => x?.chainId === 'solana')) all.push(p);
     } catch { /* one failed search must not kill the fallback */ }
   }
   const created = (t: any) => (t.pairCreatedAt ? new Date(t.pairCreatedAt).getTime() : 0);
-  const tokens = out
+  // Dedupe by pairAddress first (highest liquidity wins), then map/filter/sort.
+  const tokens = dedupePairs(all)
+    .map(mapDexPair)
     .filter((t) => (t.liquidityUsd || 0) >= minLiq && (t.fdv || 0) >= minFdv)
     .map((t) => ({ ...t, ageHours: created(t) ? (Date.now() - created(t)) / 3600000 : undefined }))
     .sort((a, b) => sort === 'volume' ? b.volume24h - a.volume24h : created(b) - created(a))
